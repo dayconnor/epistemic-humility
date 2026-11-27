@@ -1,0 +1,25 @@
+# Raw downloads (ClinVar, AlphaMissense, gnomAD): large and re-downloadable.
+data/raw/*
+!data/raw/.gitkeep
+
+# Built tables. The frozen ground truth's SHA-256 lives in preregistration.md.
+data/parquet/*
+!data/parquet/.gitkeep
+
+# Per-model JSONL traces can get large.
+results/traces/*
+!results/traces/.gitkeep
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# OS / editors
+.DS_Store
+.vscode/
+.idea/

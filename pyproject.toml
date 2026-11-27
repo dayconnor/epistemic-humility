@@ -1,0 +1,31 @@
+[project]
+name = "variant-calibration"
+version = "0.1.0"
+description = "Calibration and epistemic-humility benchmark for LLMs classifying human missense variants"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "duckdb",
+    "polars",
+    "pydantic",
+    "scipy",
+    "openai",
+]
+
+[project.optional-dependencies]
+# Apple-silicon local inference (M4 Pro).
+local = ["mlx-lm"]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/etl", "src/harness", "src/eval"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
