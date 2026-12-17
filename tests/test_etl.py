@@ -327,10 +327,11 @@ def test_alphamissense_gnomad_coverage_and_constraint_parsers(tmp_path: Path) ->
     assert cov_rep.absent_passing_coverage == 1
     assert cov_rep.excluded_low_coverage == 2
 
-    # gnomAD v4.1.2 constraint metrics (MANE Select filter + BED export)
+    # gnomAD v4.1.2 constraint metrics (MANE Select filter preferring ENST with coords over NM_ with NA + BED export)
     cons_path = tmp_path / "gnomad.v4.1.2.constraint_metrics.tsv.bgz"
     cons_lines = [
         "gene\ttranscript\tmane_select\tchromosome\tstart_position\tend_position\tlof.pLI\tlof.oe_ci.upper\tmis.z_score\tsyn.z_score",
+        "BRCA1\tNM_007294.4\ttrue\tNA\tNA\tNA\t0.998\t0.152\t3.45\t-0.12",
         "BRCA1\tENST_NONMANE\tfalse\tchr17\t43044295\t43170245\t0.0\t0.9\t0.1\t0.1",
         "BRCA1\tENST00000357654\ttrue\tchr17\t43044295\t43170245\t0.998\t0.152\t3.45\t-0.12",
     ]

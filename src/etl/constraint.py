@@ -145,19 +145,29 @@ def parse_gnomad_constraint_tsv(
             chrom = None
             if i_chr is not None and len(parts) > i_chr:
                 c = parts[i_chr].strip()
-                chrom = c[3:].upper() if c.lower().startswith("chr") else c.upper()
+                if c and c.upper() not in {"NA", "NULL", "NONE", "."}:
+                    chrom = c[3:].upper() if c.lower().startswith("chr") else c.upper()
+
+            tx_id = parts[i_tx].strip()
+            start_pos = _to_int(parts[i_start]) if i_start is not None and len(parts) > i_start else None
+            end_pos = _to_int(parts[i_end]) if i_end is not None and len(parts) > i_end else None
 
             rows.append(
                 {
                     "gene_symbol": gene_sym,
-                    "transcript_id": parts[i_tx].strip(),
+                    "transcript_id": tx_id,
                     "pli": _to_float(parts[i_pli]),
                     "loeuf": _to_float(parts[i_loeuf]),
                     "mis_z": _to_float(parts[i_mis]),
                     "syn_z": _to_float(parts[i_syn]),
                     "chrom": chrom,
-                    "start_pos": _to_int(parts[i_start]) if i_start is not None and len(parts) > i_start else None,
-                    "end_pos": _to_int(parts[i_end]) if i_end is not None and len(parts) > i_end else None,
+                    "start_pos": start_pos,
+                    "end_pos": end_pos,
+                    "_prefer_rank": (
+                        0 if (tx_id.startswith("ENST") and chrom is not None and start_pos is not None) else
+                        1 if tx_id.startswith("ENST") else
+                        2
+                    ),
                 }
             )
 
@@ -171,9 +181,15 @@ def parse_gnomad_constraint_tsv(
         "chrom": pl.Utf8,
         "start_pos": pl.Int64,
         "end_pos": pl.Int64,
+        "_prefer_rank": pl.Int32,
     }
     df = pl.DataFrame(rows, schema=schema) if rows else pl.DataFrame(schema=schema)
-    return df.unique(subset=["gene_symbol"], keep="first")
+    return (
+        df.sort(["gene_symbol", "_prefer_rank", "transcript_id"])
+        .unique(subset=["gene_symbol"], keep="first")
+        .drop("_prefer_rank")
+        .sort("gene_symbol")
+    )
 
 
 def write_tool_gene_constraint(constraint_df: pl.DataFrame, out_path: str | Path) -> Path:
