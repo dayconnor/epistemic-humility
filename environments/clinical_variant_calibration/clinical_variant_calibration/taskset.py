@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
-from env.verifiers_env import build_verifiers_v1_classes, load_environment
+try:
+    from env.verifiers_env import build_verifiers_v1_classes, load_environment
+except ImportError as exc:
+    raise ImportError(
+        "clinical-variant-calibration requires the core `variant-calibration` package "
+        "(install via `pip install ./environments/clinical_variant_calibration` or "
+        "`pip install -e .` from the epistemic-humility repo root)."
+    ) from exc
 
 _CLASSES = build_verifiers_v1_classes()
 

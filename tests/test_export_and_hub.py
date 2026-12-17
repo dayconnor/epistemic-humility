@@ -187,13 +187,17 @@ def test_colab_notebook_is_valid_json_with_holdout_guard() -> None:
     assert "inputs_retest.parquet" in full_text
     assert "--max-model-len" in full_text
     assert "bfloat16" in full_text
+    assert "pip install -q -e ." in full_text
+    assert "dev_seed" in full_text
 
 
 def test_prime_hub_environment_package_metadata_and_import() -> None:
     env_dir = Path(__file__).resolve().parents[1] / "environments" / "clinical_variant_calibration"
     pyproject = tomllib.loads((env_dir / "pyproject.toml").read_text(encoding="utf-8"))
     assert pyproject["project"]["name"] == "clinical-variant-calibration"
-    assert any(d.startswith("verifiers") for d in pyproject["project"]["dependencies"])
+    deps = pyproject["project"]["dependencies"]
+    assert any(d.startswith("verifiers") for d in deps)
+    assert any(d.startswith("variant-calibration") for d in deps)
 
     sys.path.insert(0, str(env_dir))
     try:
