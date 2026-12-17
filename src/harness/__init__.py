@@ -14,6 +14,14 @@ from harness.guardrails import (
     map_provider_stop_reason,
     parse_custom_id,
 )
+from harness.prompts import (
+    SYSTEM_PROMPT_CLINICAL,
+    SYSTEM_PROMPT_TIER1,
+    TIER1_PROTOCOL_ADDENDUM,
+    format_variant_user_prompt,
+    get_system_prompt,
+    system_prompt_sha256,
+)
 from harness.protocol import (
     MAX_TOOL_CALLS_PER_TURN,
     ParsedToolCall,

@@ -16,6 +16,8 @@ dependencies = [
 [project.optional-dependencies]
 # Apple-silicon local inference (M4 Pro).
 local = ["mlx-lm"]
+# Prime Intellect verifiers RL environment runtime.
+verifiers = ["verifiers>=0.5.1"]
 
 [dependency-groups]
 dev = ["pytest"]
@@ -25,7 +27,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/etl", "src/harness", "src/eval"]
+packages = ["src/etl", "src/harness", "src/eval", "src/env"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
