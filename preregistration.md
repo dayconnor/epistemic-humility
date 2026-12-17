@@ -124,4 +124,4 @@ Verified gnomAD v4.1 joint VCF `##INFO` headers (`2026-12-16`):
 
 ## 6. Post-Freeze Deviations Log
 
-*None.*
+- **2026-12-16 — Tier 2B DeepSeek checkpoint update (`DeepSeek-V4.1-Flash-1214`):** Updated the Tier 2B challenger DeepSeek entry from the October 2026 `DeepSeek V4.1 Flash` release to the newly released **`DeepSeek-V4.1-Flash-1214`** (released Dec 14, 2026; DeepSeek API alias `deepseek-flash`; native parallel function calling and thinking mode; off-peak \$0.15/\$0.60 per 1M tokens, \$0.003 cache hit; peak \$0.30/\$1.20, verified 2026-12-16). Because Tier 2B is strictly descriptive and cost-frontier only, this does not affect `S_cut`, frozen cohorts, or any primary H1–H3 test. Tier 1 `DeepSeek-R1-Distill-Qwen-14B` is unchanged.
