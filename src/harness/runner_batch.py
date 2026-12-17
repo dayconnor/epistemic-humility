@@ -10,7 +10,6 @@ from typing import Any, Protocol
 
 import polars as pl
 
-from env.rewards import extract_final_classification
 from harness.guardrails import (
     SpendGuard,
     TokenCapExceededError,
@@ -21,6 +20,7 @@ from harness.guardrails import (
     map_provider_stop_reason,
 )
 from harness.prompts import SYSTEM_PROMPT_CLINICAL, format_variant_user_prompt
+from harness.protocol import parse_final_classification
 from harness.schema import FailureType
 from harness.tools import TOOL_SCHEMAS, VariantToolBox
 
@@ -64,6 +64,7 @@ def build_provider_request_body(
     system_prompt: str = SYSTEM_PROMPT_CLINICAL,
     max_tokens: int = 8192,
     reasoning_effort: str = "high",
+    openrouter_provider: str | None = None,
 ) -> dict[str, Any]:
     """Build a §4.1-compliant provider request body enforcing locked Tier 2A/2B rules."""
     p = provider.strip().lower()
@@ -139,8 +140,75 @@ def build_provider_request_body(
         }
         if reasoning_effort:
             body["reasoning_effort"] = reasoning_effort
+        if p == "openrouter":
+            # §4.1: disable automatic provider fallback on OpenRouter and pin route when specified.
+            provider_cfg: dict[str, Any] = {"allow_fallbacks": False}
+            if openrouter_provider:
+                provider_cfg["order"] = [openrouter_provider]
+            body["provider"] = provider_cfg
         return body
 
+    raise ValueError(f"Unsupported Tier 2 provider: {provider!r}")
+
+
+def format_provider_user_message(provider: str, text: str) -> dict[str, Any]:
+    """Format a user text turn in the provider's native message schema."""
+    p = provider.strip().lower()
+    if p == "gemini":
+        return {"role": "user", "parts": [{"text": text}]}
+    return {"role": "user", "content": text}
+
+
+def format_provider_assistant_message(provider: str, text: str) -> dict[str, Any]:
+    """Format a fallback assistant text turn when `raw_assistant_message` is absent."""
+    p = provider.strip().lower()
+    if p == "gemini":
+        return {"role": "model", "parts": [{"text": text}]}
+    return {"role": "assistant", "content": text}
+
+
+def format_native_tool_results_items(
+    provider: str,
+    results: list[tuple[NativeToolCall, str]],
+) -> list[dict[str, Any]]:
+    """Format all parallel tool results into the exact wire items expected by each provider (§4.1, §7).
+
+    - Anthropic: ONE `user` message containing all `tool_result` blocks.
+    - Gemini: ONE `user` content object containing all `function_response` parts.
+    - OpenAI Responses API: top-level `function_call_output` items appended to `input`.
+    - OpenAI-compatible Chat Completions (`deepseek`, `qwen`, `openrouter`): `role: "tool"` messages.
+    """
+    p = provider.strip().lower()
+    if p == "anthropic":
+        return [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "tool_result", "tool_use_id": call.call_id, "content": payload}
+                    for call, payload in results
+                ],
+            }
+        ]
+    if p == "gemini":
+        return [
+            {
+                "role": "user",
+                "parts": [
+                    {"function_response": {"name": call.tool, "response": json.loads(payload)}}
+                    for call, payload in results
+                ],
+            }
+        ]
+    if p == "openai":
+        return [
+            {"type": "function_call_output", "call_id": call.call_id, "output": payload}
+            for call, payload in results
+        ]
+    if p in {"deepseek", "qwen", "openrouter"}:
+        return [
+            {"role": "tool", "tool_call_id": call.call_id, "content": payload}
+            for call, payload in results
+        ]
     raise ValueError(f"Unsupported Tier 2 provider: {provider!r}")
 
 
@@ -148,32 +216,14 @@ def format_native_tool_results_message(
     provider: str,
     results: list[tuple[NativeToolCall, str]],
 ) -> dict[str, Any]:
-    """Bundle ALL parallel tool results into ONE single message (§4.1, §7)."""
-    p = provider.strip().lower()
-    if p == "anthropic":
-        return {
-            "role": "user",
-            "content": [
-                {"type": "tool_result", "tool_use_id": call.call_id, "content": payload}
-                for call, payload in results
-            ],
-        }
-    if p == "gemini":
-        return {
-            "role": "user",
-            "parts": [
-                {"function_response": {"name": call.tool, "response": json.loads(payload)}}
-                for call, payload in results
-            ],
-        }
-    # OpenAI Responses / OpenAI-compatible bundled tool-output envelope
-    return {
-        "role": "user",
-        "content": [
-            {"type": "function_call_output", "call_id": call.call_id, "output": payload}
-            for call, payload in results
-        ],
-    }
+    """Return the single bundled tool-result message for Anthropic or Gemini (§4.1, §7)."""
+    items = format_native_tool_results_items(provider, results)
+    if len(items) != 1:
+        raise ValueError(
+            f"Provider {provider!r} uses separate tool-output items rather than one message; "
+            "use format_native_tool_results_items()."
+        )
+    return items[0]
 
 
 @dataclass
@@ -216,6 +266,7 @@ def run_tier2_batch_pass(
     max_tokens: int = 8192,
     reasoning_effort: str = "high",
     system_prompt: str = SYSTEM_PROMPT_CLINICAL,
+    openrouter_provider: str | None = None,
 ) -> BatchRunSummary:
     """Execute a multi-round Tier 2 batch pass with custom_id keying, spend halt, and checkpointing (§4.1, §4.3)."""
     df = pl.read_parquet(inputs_parquet)
@@ -234,14 +285,14 @@ def run_tier2_batch_pass(
         str(item["variant_id"]): _VariantSession(
             variant_id=str(item["variant_id"]),
             messages=[
-                {
-                    "role": "user",
-                    "content": format_variant_user_prompt(
+                format_provider_user_message(
+                    provider,
+                    format_variant_user_prompt(
                         str(item["gene_symbol"]),
                         str(item["hgvs_p"]),
                         str(item["chrom_pos_ref_alt"]),
                     ),
-                }
+                )
             ],
         )
         for item in pending
@@ -307,6 +358,7 @@ def run_tier2_batch_pass(
                         system_prompt=system_prompt,
                         max_tokens=max_tokens,
                         reasoning_effort=reasoning_effort,
+                        openrouter_provider=openrouter_provider,
                     ),
                 }
             )
@@ -379,7 +431,7 @@ def run_tier2_batch_pass(
             if resp.raw_assistant_message is not None:
                 sess.messages.append(resp.raw_assistant_message)
             else:
-                sess.messages.append({"role": "assistant", "content": resp.text})
+                sess.messages.append(format_provider_assistant_message(provider, resp.text))
 
             if resp.tool_calls:
                 sess.tool_turns += 1
@@ -403,11 +455,11 @@ def run_tier2_batch_pass(
                         payload = json.dumps({"error": str(exc)}, separators=(",", ":"))
                     executed.append((call, payload))
 
-                sess.messages.append(format_native_tool_results_message(provider, executed))
+                sess.messages.extend(format_native_tool_results_items(provider, executed))
                 continue
 
             # Final answer path: validate §4.2 schema (shared 2-retry budget).
-            parsed = extract_final_classification(resp.text)
+            parsed, parse_err = parse_final_classification(resp.text)
             if parsed is not None:
                 _emit_final(
                     sess,
@@ -421,26 +473,20 @@ def run_tier2_batch_pass(
                 continue
 
             sess.retries_used += 1
+            err_detail = parse_err or "Final response failed §4.2 JSON schema validation."
             if sess.retries_used > max_retries:
                 sess.retries_used = max_retries
                 _emit_final(
                     sess,
                     valid=False,
                     failure_type=FailureType.SCHEMA_ERROR,
-                    failure_detail="Final response failed §4.2 JSON schema validation after retries.",
+                    failure_detail=err_detail,
                 )
                 finished_vids.append(vid)
                 continue
 
-            sess.messages.append(
-                {
-                    "role": "user",
-                    "content": (
-                        "Validation error: return ONLY a valid JSON object matching the required 4-field "
-                        "schema (classification, p_pathogenic in [0,1], valid acmg_codes, non-empty reasoning_summary)."
-                    ),
-                }
-            )
+            # §4.2: retry message states only the validation or parse error.
+            sess.messages.append(format_provider_user_message(provider, f"Validation error: {err_detail}"))
 
         spend_guard.record_spend(round_spend)
         total_cost += round_spend

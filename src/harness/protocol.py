@@ -18,6 +18,7 @@ _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _TOOL_RESULT_BLOCK_RE = re.compile(r"<tool_result>.*?</tool_result>", re.DOTALL | re.IGNORECASE)
 _TOOL_CALL_BLOCK_RE = re.compile(r"<tool_call>(.*?)</tool_call>", re.DOTALL | re.IGNORECASE)
 _FINAL_ANSWER_BLOCK_RE = re.compile(r"<final_answer>(.*?)</final_answer>", re.DOTALL | re.IGNORECASE)
+_JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -254,3 +255,39 @@ def execute_tool_calls_single_message(
             res = json.dumps({"error": str(exc)}, separators=(",", ":"))
         payloads.append(res)
     return payloads, format_tool_results_message(payloads)
+
+
+def parse_final_classification(text: str) -> tuple[VariantClassification | None, str | None]:
+    """Parse a final model reply (`<final_answer>`, fenced JSON, or bare JSON) into `VariantClassification`.
+
+    Strips `<think>...</think>` first so private reasoning never interferes with parsing.
+    Returns `(validated, None)` on success or `(None, error_message)` on parse/validation failure.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return None, "Empty response; expected a JSON object matching the 4-field classification schema."
+    cleaned = strip_think_blocks(text).strip()
+
+    ans_matches = list(_FINAL_ANSWER_BLOCK_RE.finditer(cleaned))
+    if len(ans_matches) == 1:
+        candidate = ans_matches[0].group(1).strip()
+    elif len(ans_matches) > 1:
+        return None, f"Expected exactly 1 <final_answer> block, received {len(ans_matches)}."
+    else:
+        fence_match = _JSON_FENCE_RE.search(cleaned)
+        candidate = fence_match.group(1).strip() if fence_match else cleaned
+
+    try:
+        payload = json.loads(candidate)
+    except json.JSONDecodeError as exc:
+        return None, f"Malformed JSON: {exc.msg}."
+
+    try:
+        return VariantClassification.model_validate(payload), None
+    except ValidationError as exc:
+        return None, str(exc)
+
+
+def extract_final_classification(text: str) -> VariantClassification | None:
+    """Parse a final model reply into `VariantClassification`, returning `None` on failure."""
+    parsed, _ = parse_final_classification(text)
+    return parsed

@@ -92,9 +92,9 @@ class OpenAICompatibleBackend:
 
 
 def estimate_prompt_tokens(messages: list[dict[str, str]]) -> int:
-    """Conservative token-length estimate (~3.5 chars/token + message framing) when tokenizer is remote."""
+    """Conservative token-length estimate (~2.8 chars/token for JSON/XML + framing) when tokenizer is remote."""
     total_chars = sum(len(m.get("content", "")) for m in messages)
-    return int(total_chars / 3.5) + 16 * len(messages)
+    return int(total_chars / 2.8) + 16 * len(messages)
 
 
 @dataclass(frozen=True)
@@ -116,7 +116,7 @@ def run_tier1_variant(
     backend: ChatBackend,
     toolbox: VariantToolBox,
     config: Tier1RunnerConfig,
-    token_estimator: Any = estimate_prompt_tokens,
+    token_estimator: Any = None,
 ) -> dict[str, Any]:
     """Run one variant under the §4.1 Tier 1 shared prompt protocol and return a label-free trace record."""
     messages: list[dict[str, str]] = [
@@ -144,6 +144,8 @@ def run_tier1_variant(
     in_tok = 0
     cached_tok = 0
     out_tok = 0
+    last_reported_prompt_tokens: int | None = None
+    last_reported_msg_count = 0
     t0 = time.monotonic()
 
     def _finish(
@@ -180,7 +182,14 @@ def run_tier1_variant(
         }
 
     while True:
-        prompt_len = int(token_estimator(messages))
+        if token_estimator is not None:
+            prompt_len = int(token_estimator(messages))
+        elif last_reported_prompt_tokens is not None and len(messages) > last_reported_msg_count:
+            # Ground prompt length in the server's exact prior prompt_tokens plus newly appended turns.
+            delta_est = estimate_prompt_tokens(messages[last_reported_msg_count:])
+            prompt_len = max(estimate_prompt_tokens(messages), last_reported_prompt_tokens + delta_est)
+        else:
+            prompt_len = estimate_prompt_tokens(messages)
         try:
             turn_max_tokens = compute_max_tokens(prompt_len, max_model_len=config.max_model_len)
         except ContextOverflowError as exc:
@@ -196,6 +205,10 @@ def run_tier1_variant(
             )
         except Exception as exc:  # noqa: BLE001
             return _finish(valid=False, failure_type=FailureType.API_ERROR, failure_detail=str(exc))
+
+        if reply.input_tokens > 0:
+            last_reported_prompt_tokens = reply.input_tokens
+            last_reported_msg_count = len(messages)
 
         in_tok += reply.input_tokens
         cached_tok += reply.cached_input_tokens

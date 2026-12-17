@@ -15,6 +15,7 @@ from harness.runner_batch import (
     BatchTurnResponse,
     NativeToolCall,
     build_provider_request_body,
+    format_native_tool_results_items,
     format_native_tool_results_message,
     run_tier2_batch_pass,
 )
@@ -219,6 +220,32 @@ def test_tier2_provider_request_rules_and_multi_round_batch_execution(
     assert bundled["role"] == "user"
     assert len(bundled["content"]) == 2
 
+    # OpenAI Responses API uses top-level function_call_output items (not wrapped in role='user').
+    oai_items = format_native_tool_results_items(
+        "openai",
+        [
+            (NativeToolCall("c1", "lookup_gnomad_freq", {}), '{"found":true}'),
+            (NativeToolCall("c2", "lookup_gene_constraint", {}), '{"found":true}'),
+        ],
+    )
+    assert len(oai_items) == 2
+    assert all(item["type"] == "function_call_output" and "role" not in item for item in oai_items)
+
+    # Tier 2B Chat Completions (deepseek/qwen/openrouter) use role='tool' items; OpenRouter pins provider.
+    ds_items = format_native_tool_results_items(
+        "deepseek",
+        [(NativeToolCall("c1", "lookup_gnomad_freq", {}), '{"found":true}')],
+    )
+    assert ds_items == [{"role": "tool", "tool_call_id": "c1", "content": '{"found":true}'}]
+
+    or_body = build_provider_request_body(
+        "openrouter",
+        "qwen/qwen3.8-flash",
+        [{"role": "user", "content": "hi"}],
+        openrouter_provider="alibaba",
+    )
+    assert or_body["provider"] == {"allow_fallbacks": False, "order": ["alibaba"]}
+
     # Multi-round batch run with shuffled responses, parallel tools, refusal, and checkpointing.
     class _FakeBatchExecutor:
         def __init__(self) -> None:
@@ -306,6 +333,95 @@ def test_tier2_provider_request_rules_and_multi_round_batch_execution(
                 spend_guard=SpendGuard(spend_halt_usd=0.05),
                 estimated_cost_per_variant_round_usd=0.04,  # 2 * 0.04 = 0.08 > 0.05
             )
+
+
+def test_gemini_batch_uses_parts_schema_and_exact_validation_retry(
+    runner_fixtures: dict[str, Path], tmp_path: Path
+) -> None:
+    single_input = tmp_path / "inputs_one.parquet"
+    pl.DataFrame(
+        {
+            "variant_id": ["17-43094464-G-A"],
+            "gene_symbol": ["BRCA1"],
+            "hgvs_p": ["p.Cys61Gly"],
+            "chrom_pos_ref_alt": ["17-43094464-G-A"],
+        }
+    ).write_parquet(single_input)
+
+    captured_requests: list[list[dict[str, Any]]] = []
+
+    class _FakeGeminiExecutor:
+        def execute_round(self, requests: list[dict[str, Any]]) -> list[BatchTurnResponse]:
+            captured_requests.append(requests)
+            r_idx = len(captured_requests)
+            cid = requests[0]["custom_id"]
+            if r_idx == 1:
+                return [
+                    BatchTurnResponse(
+                        custom_id=cid,
+                        text="",
+                        tool_calls=[
+                            NativeToolCall("g1", "lookup_gnomad_freq", {"chrom": "17", "pos": 43094464, "ref": "G", "alt": "A"})
+                        ],
+                        raw_assistant_message={
+                            "role": "model",
+                            "parts": [{"function_call": {"name": "lookup_gnomad_freq", "args": {"chrom": "17", "pos": 43094464, "ref": "G", "alt": "A"}}}],
+                        },
+                        finish_reason="STOP",
+                    )
+                ]
+            if r_idx == 2:
+                # Bad ACMG code triggers §4.2 schema retry with exact error message in Gemini `parts` format.
+                return [
+                    BatchTurnResponse(
+                        custom_id=cid,
+                        text=json.dumps(
+                            {
+                                "classification": "Pathogenic",
+                                "p_pathogenic": 0.95,
+                                "acmg_codes": ["FAKE9"],
+                                "reasoning_summary": "Invalid code test.",
+                            }
+                        ),
+                        finish_reason="STOP",
+                    )
+                ]
+            return [
+                BatchTurnResponse(
+                    custom_id=cid,
+                    text=json.dumps(
+                        {
+                            "classification": "Pathogenic",
+                            "p_pathogenic": 0.95,
+                            "acmg_codes": ["PM2_Supporting"],
+                            "reasoning_summary": "Recovered after exact schema error.",
+                        }
+                    ),
+                    finish_reason="STOP",
+                )
+            ]
+
+    with VariantToolBox(runner_fixtures["gnomad"], runner_fixtures["am"], runner_fixtures["cons"]) as box:
+        summary = run_tier2_batch_pass(
+            single_input,
+            trace_path=tmp_path / "gemini-4-neon__pass1.jsonl",
+            provider="gemini",
+            model_id="gemini-4-neon",
+            pass_name="pass1",
+            executor=_FakeGeminiExecutor(),
+            toolbox=box,
+            spend_guard=SpendGuard(spend_halt_usd=5.0),
+        )
+
+    assert summary.rounds_executed == 3
+    assert summary.completed_records[0]["valid"] is True
+    assert summary.completed_records[0]["retries_used"] == 1
+    # Verify every single message in Gemini `contents` uses `parts` (never `content`) and `model` for assistant.
+    final_contents = captured_requests[2][0]["body"]["contents"]
+    assert all("parts" in m and "content" not in m for m in final_contents)
+    assert [m["role"] for m in final_contents] == ["user", "model", "user", "model", "user"]
+    retry_text = final_contents[-1]["parts"][0]["text"]
+    assert "FAKE9" in retry_text or "Invalid ACMG" in retry_text
 
 
 def test_manifest_keeps_api_usd_and_colab_cu_separate(tmp_path: Path) -> None:
