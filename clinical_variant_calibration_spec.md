@@ -248,7 +248,7 @@ CREATE TABLE variants_ground_truth (
     ref                 VARCHAR NOT NULL,
     alt                 VARCHAR NOT NULL,
     gene_symbol         VARCHAR NOT NULL,
-    inheritance_mode    VARCHAR NOT NULL,    -- 'AD' | 'AR' | 'XL' (ACMG SF v3.3 Table 1; ClinGen under D2)
+    inheritance_mode    VARCHAR NOT NULL,    -- 'AD' | 'AR' | 'XL' | 'SD' (ACMG SF v3.3 Table 1; ClinGen under D2)
     hgvs_p              VARCHAR NOT NULL,    -- e.g. "p.Cys61Gly"
     clinvar_id          BIGINT NOT NULL,     -- VariationID
     clinvar_label       VARCHAR NOT NULL,    -- 'Pathogenic' | 'Benign' | 'VUS' (S_freeze, 3-class)
@@ -454,21 +454,21 @@ Each item gets a recorded source (file header, directory listing, paper table, m
 - [x] DeepSeek-R1 recommended decoding (`temperature = 0.6`, `top_p = 0.95`; arXiv:2501.12948)
 - [x] Opus 5.5: API ID `claude-opus-5-5`, cutoff June 2026, `output_config.effort`, 512-token cache minimum, caching inside Batches, forced `tool_choice` and sampling parameters rejected
 - [x] Gemini 4 Neon: API ID, cutoff March 2026, `thinking_level`, 4,096-token implicit cache minimum, native tool-calling requirement (`aistudio.google.com/docs/whats-new-gemini-4-neon`)
-
-**Open:**
 - [x] ClinVar monthly archive URL and filename pattern; `OriginSimple` values per snapshot (verified 2026-12-16; recorded in `preregistration.md`)
 - [x] ACMG SF v3.3 exact symbols and AD/AR/XL/SD modes from Table 1 (verified 2026-12-16 via PMC12318660; `data/reference/target_genes.txt`)
 - [x] AlphaMissense TSV header line count (3 comment lines before `#CHROM`, verified 2026-12-16)
 - [x] gnomAD v4.1 joint VCF INFO field names (`bcftools view -h`, verified 2026-12-16 and pasted in `preregistration.md`)
 - [x] gnomAD v4.0 exome coverage TSV header and `over_20` column (verified 2026-12-16; recorded in `preregistration.md`)
 - [x] gnomAD v4.1.2 release notes URL, constraint filename, and header row (verified 2026-12-16; recorded in `preregistration.md`)
-- [ ] Knowledge cutoffs of all 4 Tier 1 models (model cards)
-- [ ] Gemini implicit caching inside Batch jobs
-- [ ] `gpt-6.2-sol`: API ID, cutoff June 1, 2026, Batch pricing, `reasoning.effort` values
-- [ ] Each provider's batch window and maximum results retention (for the multi-round plan); OpenAI 30-day retention; Google Batch expiry
-- [ ] `gpt-6.2-sol` Batch API access
-- [ ] `gemini-4-neon` Flex availability on an AI Studio key
-- [ ] Colab A100 / 80 GB availability
-- [x] DeepSeek-V4.1-Flash-1214 (Tier 2B): released Dec 14, 2026, API ID `deepseek-flash`, native parallel tool calling + thinking mode, off-peak \$0.15/\$0.60 per 1M (\$0.003 cache hit), peak \$0.30/\$1.20 (`deepseek.com`, accessed 2026-12-16)
-- [ ] Tier 2B remaining: Qwen 3.8 Flash model ID, pricing, knowledge cutoff (if published), native function-calling support, and confirmed reasoning-state rule + serving precision for both Tier 2B models on `dev_smoke_test`
 - [x] `2026-12` ClinVar release present in `archive/` (downloaded & hashed 2026-12-16; recorded in `preregistration.md`)
+- [x] DeepSeek-V4.1-Flash-1214 (Tier 2B): released Dec 14, 2026, API ID `deepseek-flash`, native parallel tool calling + thinking mode, off-peak \$0.15/\$0.60 per 1M (\$0.003 cache hit), peak \$0.30/\$1.20 (`deepseek.com`, accessed 2026-12-16)
+- [x] Knowledge cutoffs of all 4 Tier 1 models (verified 2026-12-17 from HF model cards & Epoch/tech docs; recorded in `preregistration.md`)
+- [x] Gemini implicit caching inside Batch jobs (verified 2026-12-17: implicit caching ≥4,096 tokens stacks with Batch 50% discount; recorded in `preregistration.md`)
+- [x] `gpt-6.2-sol`: API ID, cutoff June 1, 2026, Batch pricing (\$1/\$5, cached \$0.05), `reasoning.effort` values (`low`/`medium`/`high`/`max`; `none` rejected; verified 2026-12-17)
+- [x] Each provider's batch window and maximum results retention (verified 2026-12-17: Anthropic 24h / 29-day retention; OpenAI 24h / 30-day retention; Google 24h target / 48h `JOB_STATE_EXPIRED`)
+
+**Open (live-account & Phase 2 `dev_smoke_test` checks):**
+- [ ] `gpt-6.2-sol` Batch API access *(verify on live OpenAI account tier during Phase 2 `dev_smoke_test`)*
+- [ ] `gemini-4-neon` Flex availability on an AI Studio key *(verify on live AI Studio key during Phase 2 `dev_smoke_test`)*
+- [ ] Colab A100 / 80 GB availability
+- [ ] Tier 2B remaining: Qwen 3.8 Flash model ID, pricing, knowledge cutoff (if published), native function-calling support, and confirmed reasoning-state rule + serving precision for both Tier 2B models on `dev_smoke_test`

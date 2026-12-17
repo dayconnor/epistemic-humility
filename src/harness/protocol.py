@@ -15,6 +15,7 @@ from harness.tools import TOOL_NAMES, VariantToolBox
 MAX_TOOL_CALLS_PER_TURN = 3
 
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_UNMATCHED_CLOSE_THINK_RE = re.compile(r"\A.*?</think>", re.DOTALL | re.IGNORECASE)
 _TOOL_RESULT_BLOCK_RE = re.compile(r"<tool_result>.*?</tool_result>", re.DOTALL | re.IGNORECASE)
 _TOOL_CALL_BLOCK_RE = re.compile(r"<tool_call>(.*?)</tool_call>", re.DOTALL | re.IGNORECASE)
 _FINAL_ANSWER_BLOCK_RE = re.compile(r"<final_answer>(.*?)</final_answer>", re.DOTALL | re.IGNORECASE)
@@ -41,8 +42,11 @@ class TurnParseResult:
 
 
 def strip_think_blocks(text: str) -> str:
-    """Remove all `<think>...</think>` blocks from text."""
-    return _THINK_BLOCK_RE.sub("", text)
+    """Remove all `<think>...</think>` blocks and template-prefixed `...</think>` reasoning."""
+    cleaned = _THINK_BLOCK_RE.sub("", text)
+    if "</think>" in cleaned.lower():
+        cleaned = _UNMATCHED_CLOSE_THINK_RE.sub("", cleaned)
+    return cleaned
 
 
 def strip_hallucinated_tool_results(text: str) -> str:

@@ -13,7 +13,7 @@ import pytest
 from eval.aggregate import PredictionRecord
 from eval.export import build_model_export_summary, export_web_json
 from eval.retest import compute_pair_retest_stability
-from eval.run_tier0 import attach_tool_features_to_inputs
+from eval.run_tier0 import attach_tool_features_to_inputs, tier0_trace_paths
 
 
 def test_web_export_leaderboard_cost_frontier_retest_and_pass2_guard(tmp_path: Path) -> None:
@@ -176,6 +176,12 @@ def test_attach_tool_features_to_inputs_works_with_synthetic_parquets(tmp_path: 
     assert row["af_grpmax"] == pytest.approx(1e-4)
     assert row["loeuf"] == pytest.approx(0.15)
     assert row["inheritance_mode"] == "AD"
+
+    # Tier 0 dev traces must live under traces/dev/ so Phase 5 eval never ingests them.
+    am_dev, lr_dev, dev_suffix = tier0_trace_paths(tmp_path / "traces", "dev")
+    assert am_dev.parent.name == "dev" and lr_dev.parent.name == "dev" and dev_suffix == "dev"
+    am_test, lr_test, test_suffix = tier0_trace_paths(tmp_path / "traces", "test")
+    assert am_test.parent.name == "traces" and lr_test.parent.name == "traces" and test_suffix == "pass1"
 
 
 def test_colab_notebook_is_valid_json_with_holdout_guard() -> None:

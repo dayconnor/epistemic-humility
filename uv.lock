@@ -3614,6 +3614,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "duckdb" },
+    { name = "httpx" },
     { name = "openai" },
     { name = "polars" },
     { name = "pydantic" },
@@ -3639,6 +3640,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "duckdb" },
+    { name = "httpx" },
     { name = "mlx-lm", marker = "extra == 'local'" },
     { name = "openai" },
     { name = "polars" },

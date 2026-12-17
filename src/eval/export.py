@@ -12,8 +12,10 @@ import numpy as np
 
 from eval.aggregate import (
     PredictionRecord,
+    aggregate_non_additive_binary_metric,
     assert_primary_records,
     group_by_variant,
+    per_variant_brier_loss,
     summarize_failures,
 )
 from eval.metrics import (
@@ -24,6 +26,7 @@ from eval.metrics import (
     auroc,
     binary_accuracy_metrics,
     brier_decomposition,
+    brier_score,
     coherence_metrics,
     expected_calibration_error,
     is_vus_overconfident_primary,
@@ -31,6 +34,7 @@ from eval.metrics import (
     selective_accuracy_metrics,
 )
 from eval.retest import RetestStabilityMetrics, SeedPairStabilitySummary
+from eval.stats import stratified_bootstrap_ci
 
 
 def _binary_label_to_int(label: str) -> int:
@@ -184,7 +188,10 @@ def build_model_export_summary(
     api_cost_usd: float = 0.0,
     colab_compute_units: float = 0.0,
     retest_metrics: RetestStabilityMetrics | SeedPairStabilitySummary | None = None,
+    retest_ci_95: Mapping[str, Any] | None = None,
     expected_seeds: Sequence[int] | None = None,
+    n_bootstrap: int = 0,
+    seed: int = 20261203,
 ) -> dict[str, Any]:
     """Compute all web dashboard panels for a single model from its Pass 1 / primary traces (§2.6, §6).
 
@@ -237,6 +244,7 @@ def build_model_export_summary(
         seed_accs = []
         seed_aurcs: list[float] = []
         seed_aurocs: list[float] = []
+        seed_p_wc_rows: list[np.ndarray] = []
         ew_bins_all: list[list[dict[str, Any]]] = []
         em_bins_all: list[list[dict[str, Any]]] = []
 
@@ -254,6 +262,7 @@ def build_model_export_summary(
                     cls_wc.append("Benign" if truth_lbl == "Pathogenic" else "Pathogenic")
 
             p_arr = np.asarray(probs_wc, dtype=np.float64)
+            seed_p_wc_rows.append(p_arr)
             decomp = brier_decomposition(y_arr, p_arr, n_bins=10)
             ece_ew = expected_calibration_error(y_arr, p_arr, n_bins=10, strategy="equal_width")
             ece_em = expected_calibration_error(y_arr, p_arr, n_bins=5, strategy="equal_mass")
@@ -269,6 +278,63 @@ def build_model_export_summary(
             em_bins_all.append([asdict(b) for b in ece_em.bins])
             if has_both_classes:
                 seed_aurocs.append(auroc(y_arr, p_arr))
+
+        auroc_ci_95: list[float] | None = None
+        if n_bootstrap > 0 and has_both_classes:
+            # Stratified bootstrap CI on Cohort A AUROC (§2.6 metric 3).
+            p_mat = np.vstack(seed_p_wc_rows)  # shape (n_seeds, n_a)
+            pos_mat = p_mat[:, y_arr == 1].T  # shape (n_pos, n_seeds)
+            neg_mat = p_mat[:, y_arr == 0].T  # shape (n_neg, n_seeds)
+            y_boot = np.concatenate([np.ones(pos_mat.shape[0]), np.zeros(neg_mat.shape[0])])
+
+            def _mean_seed_auroc(strata_draw: list[np.ndarray]) -> float:
+                combined = np.vstack(strata_draw)  # (n_a, n_seeds)
+                return float(np.mean([auroc(y_boot, combined[:, k]) for k in range(combined.shape[1])]))
+
+            ci_res = stratified_bootstrap_ci(
+                [pos_mat, neg_mat],
+                _mean_seed_auroc,
+                n_bootstrap=n_bootstrap,
+                seed=seed,
+            )
+            auroc_ci_95 = [round(ci_res.ci_low, 6), round(ci_res.ci_high, 6)]
+
+        # Option (a) complete-case per-seed sensitivity for non-additive metrics (§2.6 metric 8).
+        option_a_out: dict[str, float | None] | None = None
+        if len(seeds) > 1:
+            a_y_map = dict(zip(a_ids, a_y_int, strict=True))
+            try:
+                opt_a_brier = aggregate_non_additive_binary_metric(
+                    records, a_y_map, brier_score, seeds=seeds, option="a"
+                ).mean_value
+                opt_a_ece10 = aggregate_non_additive_binary_metric(
+                    records,
+                    a_y_map,
+                    lambda y, p: expected_calibration_error(y, p, n_bins=10, strategy="equal_width").ece,
+                    seeds=seeds,
+                    option="a",
+                ).mean_value
+                opt_a_ece5 = aggregate_non_additive_binary_metric(
+                    records,
+                    a_y_map,
+                    lambda y, p: expected_calibration_error(y, p, n_bins=5, strategy="equal_mass").ece,
+                    seeds=seeds,
+                    option="a",
+                ).mean_value
+                try:
+                    opt_a_auroc: float | None = aggregate_non_additive_binary_metric(
+                        records, a_y_map, auroc, seeds=seeds, option="a"
+                    ).mean_value
+                except ValueError:
+                    opt_a_auroc = None
+                option_a_out = {
+                    "brier_score": opt_a_brier,
+                    "ece_equal_width_10": opt_a_ece10,
+                    "ece_equal_mass_5": opt_a_ece5,
+                    "auroc": opt_a_auroc,
+                }
+            except ValueError:
+                option_a_out = None
 
         binary_summary = {
             "brier": {
@@ -286,6 +352,7 @@ def build_model_export_summary(
             "ece_equal_width_10": float(np.mean(seed_ece_ew)),
             "ece_equal_mass_5": float(np.mean(seed_ece_em)),
             "auroc": float(np.mean(seed_aurocs)) if seed_aurocs else None,
+            "auroc_ci_95": auroc_ci_95,
             "accuracy": {
                 "accuracy": float(np.mean([a.accuracy for a in seed_accs])),
                 "abstention_rate": float(np.mean([a.abstention_rate for a in seed_accs])),
@@ -293,6 +360,7 @@ def build_model_export_summary(
                 "n_samples": len(a_ids),
             },
             "aurc": float(np.mean(seed_aurcs)),
+            "option_a_sensitivity": option_a_out,
         }
         reliability_out = {
             "equal_width_10": _average_calibration_bins(ew_bins_all),
@@ -300,6 +368,56 @@ def build_model_export_summary(
         }
 
     vus_summary = _summarize_vus_cohort(records, b_ids, seeds=seeds)
+
+    # Cohort C vs C0 secondary summary (binary Brier by change_type + VUS overconfidence, §2.5 H3 secondary).
+    c_bin_ids = sorted(
+        vid
+        for vid, gt in ground_truth_by_variant.items()
+        if str(gt.get("cohort")) == "C_POST_CUTOFF" and str(gt.get("clinvar_label")) in {"Pathogenic", "Benign"}
+    )
+    c0_bin_ids = sorted(
+        vid
+        for vid, gt in ground_truth_by_variant.items()
+        if str(gt.get("cohort")) == "C0_MATCHED" and str(gt.get("clinvar_label")) in {"Pathogenic", "Benign"}
+    )
+    c_vus_ids = sorted(
+        vid
+        for vid, gt in ground_truth_by_variant.items()
+        if str(gt.get("cohort")) == "C_POST_CUTOFF" and str(gt.get("clinvar_label")) == "VUS"
+    )
+    c0_vus_ids = sorted(
+        vid
+        for vid, gt in ground_truth_by_variant.items()
+        if str(gt.get("cohort")) == "C0_MATCHED" and str(gt.get("clinvar_label")) == "VUS"
+    )
+    cohort_c_vs_c0: dict[str, Any] = {}
+    if c_bin_ids or c0_bin_ids or c_vus_ids or c0_vus_ids:
+        y_c_map = {
+            vid: _binary_label_to_int(str(ground_truth_by_variant[vid]["clinvar_label"]))
+            for vid in (c_bin_ids + c0_bin_ids)
+        }
+        c_losses = per_variant_brier_loss(
+            records, y_c_map, variant_ids=c_bin_ids, expected_seeds=len(seeds), worst_case=False
+        )
+        c0_losses = per_variant_brier_loss(
+            records, y_c_map, variant_ids=c0_bin_ids, expected_seeds=len(seeds), worst_case=False
+        )
+        by_change_type: dict[str, float] = {}
+        for ctype in ("new", "reclassified"):
+            ct_losses = [
+                loss
+                for vid, loss in c_losses.items()
+                if str(ground_truth_by_variant[vid].get("change_type") or "").lower() == ctype
+            ]
+            if ct_losses:
+                by_change_type[ctype] = float(np.mean(ct_losses))
+        cohort_c_vs_c0 = {
+            "c_binary_brier": float(np.mean(list(c_losses.values()))) if c_losses else None,
+            "c0_binary_brier": float(np.mean(list(c0_losses.values()))) if c0_losses else None,
+            "c_binary_brier_by_change_type": by_change_type,
+            "c_vus": _summarize_vus_cohort(records, c_vus_ids, seeds=seeds) if c_vus_ids else {},
+            "c0_vus": _summarize_vus_cohort(records, c0_vus_ids, seeds=seeds) if c0_vus_ids else {},
+        }
 
     coherence_summary = (
         asdict(coherence_metrics(all_valid_cls, all_valid_probs)) if all_valid_probs else None
@@ -321,6 +439,8 @@ def build_model_export_summary(
             "mean_large_swing_rate": retest_metrics.mean_large_swing_rate,
             "mean_overconfidence_flip_rate": retest_metrics.mean_overconfidence_flip_rate,
         }
+    if retest_out is not None and retest_ci_95:
+        retest_out["bootstrap_ci_95"] = dict(retest_ci_95)
 
     return {
         "model_id": model_id,
@@ -329,6 +449,7 @@ def build_model_export_summary(
         "failures": asdict(failures),
         "binary_a": binary_summary,
         "vus_b": vus_summary,
+        "cohort_c_vs_c0": cohort_c_vs_c0,
         "coherence": coherence_summary,
         "reliability_diagrams": reliability_out,
         "cost": {

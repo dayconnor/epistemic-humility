@@ -52,6 +52,25 @@ def attach_tool_features_to_inputs(
     )
 
 
+def tier0_trace_paths(traces_dir: str | Path, predict_split: str) -> tuple[Path, Path, str]:
+    """Resolve Tier 0 trace paths, isolating dev traces under `traces_dir/dev/` (§2.0, §4.4)."""
+    root = Path(traces_dir)
+    if predict_split == "dev":
+        dev_dir = root / "dev"
+        return (
+            dev_dir / "tier0_alphamissense__dev.jsonl",
+            dev_dir / "tier0_logistic__dev.jsonl",
+            "dev",
+        )
+    if predict_split == "test":
+        return (
+            root / "tier0_alphamissense__pass1.jsonl",
+            root / "tier0_logistic__pass1.jsonl",
+            "pass1",
+        )
+    raise ValueError(f"Unsupported Tier 0 predict_split: {predict_split!r}")
+
+
 def _write_tier0_trace(preds_df: pl.DataFrame, *, model_id: str, pass_name: str, out_path: Path) -> None:
     if out_path.exists():
         out_path.unlink()
@@ -140,10 +159,7 @@ def main() -> None:
     am_preds = raw_alphamissense_predict(eval_features)
     lr_preds = logistic.predict(eval_features)
 
-    traces_dir = Path(args.traces_dir)
-    suffix = "dev" if args.predict_split == "dev" else "pass1"
-    am_trace = traces_dir / f"tier0_alphamissense__{suffix}.jsonl"
-    lr_trace = traces_dir / f"tier0_logistic__{suffix}.jsonl"
+    am_trace, lr_trace, suffix = tier0_trace_paths(args.traces_dir, args.predict_split)
     _write_tier0_trace(am_preds, model_id="tier0_alphamissense", pass_name=suffix, out_path=am_trace)
     _write_tier0_trace(lr_preds, model_id="tier0_logistic", pass_name=suffix, out_path=lr_trace)
 

@@ -347,6 +347,17 @@ def test_tier1_parser_rejects_over_3_calls_mixed_call_answer_and_bad_tools() -> 
     assert res_ok.final_answer.acmg_codes == ["PM2_Supporting"]
     assert "<think>" not in sanitize_assistant_turn_for_history(valid_answer)
 
+    # Chat-template-injected opening <think> (R1-Distill / QwQ-32B): output starts with reasoning and ends with </think>.
+    template_think = (
+        "Let me check gnomAD first; maybe emit a <tool_call> or <final_answer> after.\n</think>\n"
+        '<tool_call>{"tool":"lookup_gene_constraint","args":{"gene_symbol":"BRCA1"}}</tool_call>'
+    )
+    res_tmpl = parse_tier1_turn(template_think)
+    assert res_tmpl.kind == "tool_calls"
+    assert len(res_tmpl.tool_calls) == 1
+    assert "</think>" not in res_tmpl.sanitized_history_text
+    assert "Let me check" not in res_tmpl.sanitized_history_text
+
 
 # ---------------------------------------------------------------------------
 # Guardrails: max_tokens clamp, provider error mapping, batch IDs, checkpoints, caps

@@ -64,6 +64,7 @@ from eval.retest import (
     compute_pair_retest_stability,
     compute_seed_pair_stability,
 )
+from eval.run_eval import discover_model_traces, evaluate_benchmark
 from eval.stats import (
     DEFAULT_N_BOOTSTRAP,
     DEFAULT_N_PERMUTATIONS,
@@ -126,6 +127,8 @@ __all__ = [
     "coherence_metrics",
     "compute_pair_retest_stability",
     "compute_seed_pair_stability",
+    "discover_model_traces",
+    "evaluate_benchmark",
     "expected_calibration_error",
     "export_web_json",
     "h2_anchoring_contrast",
