@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import gzip
 import hashlib
 import re
 import urllib.error
@@ -106,9 +105,6 @@ def parse_missense_protein_change(name: str | None) -> ParsedMissense | None:
     """
     if not isinstance(name, str) or not name:
         return None
-    if "=" in name and "(p." in name:
-        # Explicitly reject synonymous notation like (p.Leu10=)
-        pass
     match = _MISSENSE_RE.search(name)
     if not match:
         return None

@@ -1,6 +1,7 @@
 # Raw downloads (ClinVar, AlphaMissense, gnomAD): large and re-downloadable.
 data/raw/*
 !data/raw/.gitkeep
+*.tbi
 
 # Built tables. The frozen ground truth's SHA-256 lives in preregistration.md.
 data/parquet/*

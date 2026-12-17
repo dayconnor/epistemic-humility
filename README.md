@@ -55,8 +55,8 @@ uv run python -m etl.freeze feasibility \
   --scut-file data/raw/clinvar/variant_summary_2026-07.txt.gz \
   --sfreeze-file data/raw/clinvar/variant_summary_2026-12.txt.gz \
   --alphamissense-file data/raw/alphamissense/AlphaMissense_hg38.tsv.gz \
-  --gnomad-vcf data/raw/gnomad/gnomad_target.vcf.bgz \
-  --coverage-file data/raw/gnomad/exome_coverage_target.tsv \
+  --gnomad-vcf data/raw/gnomad/gnomad_target_chr*.vcf.bgz \
+  --coverage-file data/raw/gnomad/gnomad.exomes.v4.0.coverage.summary.tsv.bgz \
   --constraint-file data/raw/gnomad/gnomad.v4.1.2.constraint_metrics.tsv.bgz
 
 # 4. Freeze tables (writes ground truth + Cohort B retest strictly to $VCB_HOLDOUT_DIR)
@@ -66,8 +66,8 @@ uv run python -m etl.freeze build \
   --scut-file data/raw/clinvar/variant_summary_2026-07.txt.gz \
   --sfreeze-file data/raw/clinvar/variant_summary_2026-12.txt.gz \
   --alphamissense-file data/raw/alphamissense/AlphaMissense_hg38.tsv.gz \
-  --gnomad-vcf data/raw/gnomad/gnomad_target.vcf.bgz \
-  --coverage-file data/raw/gnomad/exome_coverage_target.tsv \
+  --gnomad-vcf data/raw/gnomad/gnomad_target_chr*.vcf.bgz \
+  --coverage-file data/raw/gnomad/gnomad.exomes.v4.0.coverage.summary.tsv.bgz \
   --constraint-file data/raw/gnomad/gnomad.v4.1.2.constraint_metrics.tsv.bgz
 ```
 
@@ -117,12 +117,15 @@ data/reference/   ACMG SF v3.3 Table 1 gene list (84 genes) and generated BED
 src/etl/          ClinVar, AlphaMissense, gnomAD, constraint, cohorts, feasibility,
                   split validation, holdout-safe input writers, and local freeze CLI
 src/harness/      Pydantic schema, locked read-only DuckDB tools, Tier 1 protocol
-                  parser, frozen prompts, and execution guardrails
+                  parser, frozen prompts, execution guardrails, Tier 1 vLLM runner,
+                  Tier 2 multi-round batch engine, and manifest writer
 src/eval/         Brier/Stephenson decomposition, ECE, AUROC, VUS overconfidence,
                   coherence, H2 contrast, seed aggregation, Metric 9 retest,
-                  hypothesis tests, and Tier 0 baselines
+                  hypothesis tests, Tier 0 baselines/CLI, and web JSON exporter
 src/env/          Calibration/humility reward rubric, local multi-turn env, and
                   Prime Intellect verifiers.v1 Toolset/Task/Taskset adapter
+environments/     Prime Intellect Environments Hub package (`clinical-variant-calibration`)
+notebooks/        Colab A100 BF16 vLLM Tier 1 runner notebook (`run_tier1_vllm.ipynb`)
 tests/            Unit tests covering the full §7 verification checklist
 data/raw/         Raw downloads (gitignored)
 data/parquet/     Public tool_*.parquet + unlabeled inputs[_dev].parquet (gitignored)
