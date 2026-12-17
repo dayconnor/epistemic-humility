@@ -9,6 +9,8 @@ from pathlib import Path
 
 import polars as pl
 
+from etl.gnomad import _open_binary_stream
+
 ALPHAMISSENSE_GCS_URL = "https://storage.googleapis.com/dm_alphamissense/AlphaMissense_hg38.tsv.gz"
 ALPHAMISSENSE_ZENODO_URL = "https://zenodo.org/records/10813168/files/AlphaMissense_hg38.tsv.gz"
 
@@ -36,15 +38,22 @@ def parse_alphamissense_tsv(
     """
     p = Path(path)
     key_set = set(allowed_keys) if allowed_keys is not None else None
-    opener = gzip.open if p.suffix in {".gz", ".bgz"} else open
+    site_bytes: set[tuple[bytes, bytes]] | None = None
+    if key_set is not None:
+        site_bytes = set()
+        for c, pos_i, _, _ in key_set:
+            pb = str(pos_i).encode("ascii")
+            site_bytes.add((c.encode("ascii"), pb))
+            site_bytes.add((f"chr{c}".encode("ascii"), pb))
 
     comment_lines = 0
     total_scanned = 0
     rows: list[dict[str, object]] = []
 
-    with opener(p, "rt", encoding="utf-8", errors="replace") as fh:
+    with _open_binary_stream(p) as fh:
         header_cols: list[str] | None = None
-        for line in fh:
+        for raw_b in fh:  # type: ignore[attr-defined]
+            line = raw_b.decode("utf-8", errors="replace")
             if line.startswith("#CHROM\t") or line.startswith("CHROM\t"):
                 header_cols = [c.lstrip("#").strip() for c in line.rstrip("\r\n").split("\t")]
                 break
@@ -81,10 +90,21 @@ def parse_alphamissense_tsv(
         i_pv = idx["protein_variant"]
         i_score = idx["am_pathogenicity"]
         i_cls = idx["am_class"]
+        fast_key_filter = site_bytes is not None and i_chr == 0 and i_pos == 1
 
-        for raw_line in fh:
+        for raw_b in fh:  # type: ignore[attr-defined]
             total_scanned += 1
-            parts = raw_line.rstrip("\r\n").split("\t")
+            if fast_key_filter:
+                t1 = raw_b.find(b"\t")
+                if t1 == -1:
+                    continue
+                t2 = raw_b.find(b"\t", t1 + 1)
+                if t2 == -1:
+                    continue
+                if (raw_b[:t1], raw_b[t1 + 1 : t2]) not in site_bytes:  # type: ignore[operator]
+                    continue
+
+            parts = raw_b.decode("utf-8", errors="replace").rstrip("\r\n").split("\t")
             if len(parts) <= max(i_score, i_cls):
                 continue
 

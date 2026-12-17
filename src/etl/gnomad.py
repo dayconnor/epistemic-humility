@@ -3,11 +3,51 @@
 from __future__ import annotations
 
 import gzip
-from collections.abc import Iterable
+import shutil
+import subprocess
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 import polars as pl
+
+
+@contextmanager
+def _open_binary_stream(path: Path) -> Iterator[object]:
+    """Stream raw bytes from plain, .gz, or .bgz files using bgzip/gzip in C when available."""
+    if path.suffix in {".bgz", ".gz"}:
+        if path.suffix == ".bgz" and shutil.which("bgzip"):
+            proc = subprocess.Popen(
+                ["bgzip", "-@", "4", "-dc", str(path)],
+                stdout=subprocess.PIPE,
+                bufsize=1024 * 1024,
+            )
+            assert proc.stdout is not None
+            try:
+                yield proc.stdout
+            finally:
+                proc.stdout.close()
+                proc.wait()
+            return
+        if shutil.which("gzip"):
+            proc = subprocess.Popen(
+                ["gzip", "-dc", str(path)],
+                stdout=subprocess.PIPE,
+                bufsize=1024 * 1024,
+            )
+            assert proc.stdout is not None
+            try:
+                yield proc.stdout
+            finally:
+                proc.stdout.close()
+                proc.wait()
+            return
+        with gzip.open(path, "rb") as fh:
+            yield fh
+        return
+    with path.open("rb") as fh:
+        yield fh
 
 GNOMAD_JOINT_VCF_TEMPLATE = (
     "https://storage.googleapis.com/gcp-public-data--gnomad/release/4.1/vcf/joint/"
@@ -72,15 +112,31 @@ def parse_gnomad_joint_vcf(
     """
     paths = [Path(vcf_paths)] if isinstance(vcf_paths, (str, Path)) else [Path(p) for p in vcf_paths]
     key_set = set(allowed_keys) if allowed_keys is not None else None
+    site_bytes: set[tuple[bytes, bytes]] | None = None
+    if key_set is not None:
+        site_bytes = set()
+        for c, pos_i, _, _ in key_set:
+            pb = str(pos_i).encode("ascii")
+            site_bytes.add((c.encode("ascii"), pb))
+            site_bytes.add((f"chr{c}".encode("ascii"), pb))
     rows: list[dict[str, object]] = []
 
     for p in paths:
-        opener = gzip.open if p.suffix in {".gz", ".bgz"} else open
-        with opener(p, "rt", encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                if not line or line.startswith("#"):
+        with _open_binary_stream(p) as fh:
+            for raw_line in fh:  # type: ignore[attr-defined]
+                if not raw_line or raw_line[0] == 35:  # '#'
                     continue
-                parts = line.rstrip("\r\n").split("\t")
+                if site_bytes is not None:
+                    t1 = raw_line.find(b"\t")
+                    if t1 == -1:
+                        continue
+                    t2 = raw_line.find(b"\t", t1 + 1)
+                    if t2 == -1:
+                        continue
+                    if (raw_line[:t1], raw_line[t1 + 1 : t2]) not in site_bytes:
+                        continue
+
+                parts = raw_line.decode("utf-8", errors="replace").rstrip("\r\n").split("\t")
                 if len(parts) < 8:
                     continue
 
@@ -101,8 +157,15 @@ def parse_gnomad_joint_vcf(
                     continue
 
                 alts = [a.strip().upper() for a in parts[4].split(",")]
-                info = _parse_info_map(parts[7])
+                matching_alts = [
+                    (idx, alt)
+                    for idx, alt in enumerate(alts)
+                    if alt in _VALID_BASES and alt != ref and (key_set is None or (chrom, pos, ref, alt) in key_set)
+                ]
+                if not matching_alts:
+                    continue
 
+                info = _parse_info_map(parts[7])
                 an_joint = _to_int(_pick_allele_value(info.get("AN_joint"), 0))
                 af_joint_raw = info.get("AF_joint")
                 ac_joint_raw = info.get("AC_joint")
@@ -110,12 +173,7 @@ def parse_gnomad_joint_vcf(
                 grpmax_raw = info.get("grpmax_joint")
                 af_grpmax_raw = info.get("AF_grpmax_joint")
 
-                for idx, alt in enumerate(alts):
-                    if alt not in _VALID_BASES or alt == ref:
-                        continue
-                    if key_set is not None and (chrom, pos, ref, alt) not in key_set:
-                        continue
-
+                for idx, alt in matching_alts:
                     rows.append(
                         {
                             "chrom": chrom,
@@ -160,22 +218,32 @@ def parse_exome_coverage_tsv(
     """
     p = Path(path)
     site_set = set(allowed_sites) if allowed_sites is not None else None
-    opener = gzip.open if p.suffix in {".gz", ".bgz"} else open
+    locus_bytes: set[bytes] | None = None
+    if site_set is not None:
+        locus_bytes = set()
+        for c, pos_i in site_set:
+            locus_bytes.add(f"chr{c}:{pos_i}".encode("ascii"))
+            locus_bytes.add(f"{c}:{pos_i}".encode("ascii"))
     rows: list[dict[str, object]] = []
 
-    with opener(p, "rt", encoding="utf-8", errors="replace") as fh:
-        header_line = fh.readline()
-        if not header_line:
+    with _open_binary_stream(p) as fh:
+        header_raw = fh.readline()  # type: ignore[attr-defined]
+        if not header_raw:
             raise ValueError(f"Empty coverage file: {p}")
-        cols = [c.strip() for c in header_line.rstrip("\r\n").split("\t")]
+        cols = [c.strip() for c in header_raw.decode("utf-8", errors="replace").rstrip("\r\n").split("\t")]
         idx = {name: i for i, name in enumerate(cols)}
         if "locus" not in idx or "over_20" not in idx:
             raise ValueError(f"Coverage file {p} missing required columns 'locus'/'over_20': {cols}")
         i_locus = idx["locus"]
         i_over20 = idx["over_20"]
+        fast_first_col = i_locus == 0 and locus_bytes is not None
 
-        for raw_line in fh:
-            parts = raw_line.rstrip("\r\n").split("\t")
+        for raw_line in fh:  # type: ignore[attr-defined]
+            if fast_first_col:
+                t1 = raw_line.find(b"\t")
+                if t1 == -1 or raw_line[:t1] not in locus_bytes:  # type: ignore[operator]
+                    continue
+            parts = raw_line.decode("utf-8", errors="replace").rstrip("\r\n").split("\t")
             if len(parts) <= max(i_locus, i_over20):
                 continue
             locus = parts[i_locus].strip()

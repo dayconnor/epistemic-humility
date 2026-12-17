@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -80,24 +82,43 @@ def cmd_download_small(args: argparse.Namespace) -> None:
 
 
 def _prepare_candidates(args: argparse.Namespace):
+    t0 = time.monotonic()
     target_df = load_target_genes(args.target_genes, treat_sd_as_ad=args.treat_sd_as_ad)
     genes = target_df["gene_symbol"].to_list()
 
+    print("[1/5] Parsing ClinVar snapshots (2023-01, 2026-07, 2026-12)...", file=sys.stderr, flush=True)
     s23, _ = parse_clinvar_snapshot(args.s2023_file, target_genes=genes, allow_likely=args.allow_likely)
     scut, _ = parse_clinvar_snapshot(args.scut_file, target_genes=genes, allow_likely=args.allow_likely)
     sfreeze, rep_freeze = parse_clinvar_snapshot(args.sfreeze_file, target_genes=genes, allow_likely=args.allow_likely)
     pools = build_snapshot_pools(s23, scut, sfreeze)
+    print(f"      ClinVar freeze kept={pools.height} ({time.monotonic() - t0:.1f}s)", file=sys.stderr, flush=True)
 
     keys = [(r["chrom"], int(r["pos"]), r["ref"], r["alt"]) for r in pools.iter_rows(named=True)]
-    sites = {(k[0], k[1]) for k in keys}
-
+    print(f"[2/5] Matching AlphaMissense for {len(keys)} ClinVar keys...", file=sys.stderr, flush=True)
     am_df, _ = parse_alphamissense_tsv(args.alphamissense_file, allowed_keys=keys)
     matched = match_clinvar_with_alphamissense(pools, am_df)
+    print(f"      AlphaMissense matched={matched.height} ({time.monotonic() - t0:.1f}s)", file=sys.stderr, flush=True)
 
-    gnomad_df = parse_gnomad_joint_vcf(args.gnomad_vcf, allowed_keys=keys)
-    cov_df = parse_exome_coverage_tsv(args.coverage_file, allowed_sites=sites)
+    matched_keys = [(r["chrom"], int(r["pos"]), r["ref"], r["alt"]) for r in matched.iter_rows(named=True)]
+    print(f"[3/5] Scanning gnomAD v4.1 joint VCFs for {len(matched_keys)} keys...", file=sys.stderr, flush=True)
+    gnomad_df = parse_gnomad_joint_vcf(args.gnomad_vcf, allowed_keys=matched_keys)
+    print(f"      gnomAD found={gnomad_df.height} ({time.monotonic() - t0:.1f}s)", file=sys.stderr, flush=True)
+
+    # Only absent variants require the v4.0 exome coverage over_20 check (§2.3).
+    gnomad_key_set = {
+        (r["chrom"], int(r["pos"]), r["ref"], r["alt"]) for r in gnomad_df.iter_rows(named=True)
+    }
+    absent_sites = {(k[0], k[1]) for k in matched_keys if k not in gnomad_key_set}
+    print(f"[4/5] Checking gnomAD v4.0 exome coverage for {len(absent_sites)} absent sites...", file=sys.stderr, flush=True)
+    cov_df = parse_exome_coverage_tsv(args.coverage_file, allowed_sites=absent_sites)
     kept, excluded, cov_report = join_gnomad_and_filter_coverage(matched, gnomad_df, cov_df)
+    print(
+        f"      Coverage kept={kept.height}, excluded={cov_report.excluded_low_coverage} ({time.monotonic() - t0:.1f}s)",
+        file=sys.stderr,
+        flush=True,
+    )
 
+    print("[5/5] Parsing gnomAD v4.1.2 gene constraint...", file=sys.stderr, flush=True)
     candidates = kept.join(target_df.select(["gene_symbol", "inheritance_mode"]), on="gene_symbol", how="inner")
     cons_df = parse_gnomad_constraint_tsv(args.constraint_file, target_genes=genes)
     return candidates, am_df, gnomad_df, cons_df, cov_report, rep_freeze

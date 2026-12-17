@@ -13,6 +13,8 @@ from pathlib import Path
 
 import polars as pl
 
+from etl.gnomad import _open_binary_stream
+
 CLINVAR_ARCHIVE_BASE = "https://ftp.ncbi.nlm.nih.gov/pub/clinvar/tab_delimited/archive"
 
 # Standard 20 amino acids (3-letter -> 1-letter); deliberately excludes Ter/Stop/Sec/Pyl.
@@ -244,17 +246,17 @@ def parse_clinvar_snapshot(
     p = Path(path)
     gene_filter = {g.strip().upper() for g in target_genes} if target_genes is not None else None
 
-    opener = gzip.open if p.suffix == ".gz" else open
     rows: list[dict[str, object]] = []
     origin_counts: dict[str, int] = {}
     total_scanned = 0
     dropped_conflicting = 0
     dropped_non_germline = 0
 
-    with opener(p, "rt", encoding="utf-8", errors="replace") as fh:
-        header_line = fh.readline()
-        if not header_line:
+    with _open_binary_stream(p) as fh:
+        header_raw = fh.readline()  # type: ignore[attr-defined]
+        if not header_raw:
             raise ValueError(f"Empty ClinVar file: {p}")
+        header_line = header_raw.decode("utf-8", errors="replace")
         cols = [c.strip() for c in header_line.rstrip("\r\n").split("\t")]
         col_idx = {name: i for i, name in enumerate(cols)}
 
@@ -291,9 +293,11 @@ def parse_clinvar_snapshot(
         i_ref = col_idx["ReferenceAlleleVCF"]
         i_alt = col_idx["AlternateAlleleVCF"]
 
-        for raw_line in fh:
+        for raw_b in fh:  # type: ignore[attr-defined]
             total_scanned += 1
-            parts = raw_line.rstrip("\r\n").split("\t")
+            if b"\tGRCh38\t" not in raw_b or b"single nucleotide variant" not in raw_b:
+                continue
+            parts = raw_b.decode("utf-8", errors="replace").rstrip("\r\n").split("\t")
             if len(parts) <= max(i_pos, i_ref, i_alt, i_rev, i_cs):
                 continue
 
