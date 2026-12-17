@@ -1,0 +1,89 @@
+# ACMG SF v3.3 gene list (84 genes)
+# Source: Miller et al., Genetics in Medicine (Aug 2025), PMID 40568962, PMCID PMC12318660, Table 1
+# Verified: 2026-12-16 via NCBI PMC XML
+# Note: LDLR is listed as SD (semidominant) in Table 1 (71 AD, 1 SD, 9 AR, 3 XL = 84 genes).
+gene_symbol	inheritance_mode	sf_version	category
+ABCD1	XL	3.3	Inborn Errors of Metabolism
+ACTA2	AD	1.0	Cardiovascular
+ACTC1	AD	1.0	Cardiovascular
+ACVRL1	AD	3.0	Other
+APC	AD	1.0	Cancer
+APOB	AD	1.0	Cardiovascular
+ATP7B	AR	2.0	Other
+BAG3	AD	3.1	Cardiovascular
+BMPR1A	AD	2.0	Cancer
+BRCA1	AD	1.0	Cancer
+BRCA2	AD	1.0	Cancer
+BTD	AR	3.0	Inborn Errors of Metabolism
+CACNA1S	AD	1.0	Other
+CALM1	AD	3.2	Cardiovascular
+CALM2	AD	3.2	Cardiovascular
+CALM3	AD	3.2	Cardiovascular
+CASQ2	AR	3.0	Cardiovascular
+COL3A1	AD	1.0	Cardiovascular
+CYP27A1	AR	3.3	Inborn Errors of Metabolism
+DES	AD	3.1	Cardiovascular
+DSC2	AD	1.0	Cardiovascular
+DSG2	AD	1.0	Cardiovascular
+DSP	AD	1.0	Cardiovascular
+ENG	AD	3.0	Other
+FBN1	AD	1.0	Cardiovascular
+FLNC	AD	3.0	Cardiovascular
+GAA	AR	3.0	Inborn Errors of Metabolism
+GLA	XL	1.0	Inborn Errors of Metabolism
+HFE	AR	3.0	Inborn Errors of Metabolism
+HNF1A	AD	3.0	Other
+KCNH2	AD	1.0	Cardiovascular
+KCNQ1	AD	1.0	Cardiovascular
+LDLR	SD	1.0	Cardiovascular
+LMNA	AD	1.0	Cardiovascular
+MAX	AD	3.0	Cancer
+MEN1	AD	1.0	Cancer
+MLH1	AD	1.0	Cancer
+MSH2	AD	1.0	Cancer
+MSH6	AD	1.0	Cancer
+MUTYH	AR	1.0	Cancer
+MYBPC3	AD	1.0	Cardiovascular
+MYH11	AD	1.0	Cardiovascular
+MYH7	AD	1.0	Cardiovascular
+MYL2	AD	1.0	Cardiovascular
+MYL3	AD	1.0	Cardiovascular
+NF2	AD	1.0	Cancer
+OTC	XL	2.0	Inborn Errors of Metabolism
+PALB2	AD	3.0	Cancer
+PCSK9	AD	1.0	Cardiovascular
+PKP2	AD	1.0	Cardiovascular
+PLN	AD	3.3	Cardiovascular
+PMS2	AD	1.0	Cancer
+PRKAG2	AD	1.0	Cardiovascular
+PTEN	AD	1.0	Cancer
+RB1	AD	1.0	Cancer
+RBM20	AD	3.1	Cardiovascular
+RET	AD	1.0	Cancer
+RPE65	AR	3.0	Other
+RYR1	AD	1.0	Other
+RYR2	AD	1.0	Cardiovascular
+SCN5A	AD	1.0	Cardiovascular
+SDHAF2	AD	1.0	Cancer
+SDHB	AD	1.0	Cancer
+SDHC	AD	1.0	Cancer
+SDHD	AD	1.0	Cancer
+SMAD3	AD	1.0	Cardiovascular
+SMAD4	AD	2.0	Cancer
+STK11	AD	1.0	Cancer
+TGFBR1	AD	1.0	Cardiovascular
+TGFBR2	AD	1.0	Cardiovascular
+TMEM127	AD	3.0	Cancer
+TMEM43	AD	1.0	Cardiovascular
+TNNC1	AD	3.1	Cardiovascular
+TNNI3	AD	1.0	Cardiovascular
+TNNT2	AD	1.0	Cardiovascular
+TP53	AD	1.0	Cancer
+TPM1	AD	1.0	Cardiovascular
+TRDN	AR	3.0	Cardiovascular
+TSC1	AD	1.0	Cancer
+TSC2	AD	1.0	Cancer
+TTN	AD	3.0	Cardiovascular
+TTR	AD	3.1	Other
+VHL	AD	1.0	Cancer
+WT1	AD	1.0	Cancer
