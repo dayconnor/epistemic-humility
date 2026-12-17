@@ -52,7 +52,7 @@ def attach_tool_features_to_inputs(
     )
 
 
-def _write_tier0_trace(preds_df: pl.DataFrame, *, model_id: str, out_path: Path) -> None:
+def _write_tier0_trace(preds_df: pl.DataFrame, *, model_id: str, pass_name: str, out_path: Path) -> None:
     if out_path.exists():
         out_path.unlink()
     store = TraceCheckpointStore(out_path)
@@ -62,7 +62,7 @@ def _write_tier0_trace(preds_df: pl.DataFrame, *, model_id: str, out_path: Path)
                 "variant_id": str(r["variant_id"]),
                 "model_id": model_id,
                 "provider": "tier0_local",
-                "pass_name": "pass1",
+                "pass_name": pass_name,
                 "valid": True,
                 "classification": str(r["classification"]),
                 "p_pathogenic": float(r["p_pathogenic"]),
@@ -144,9 +144,23 @@ def main() -> None:
     suffix = "dev" if args.predict_split == "dev" else "pass1"
     am_trace = traces_dir / f"tier0_alphamissense__{suffix}.jsonl"
     lr_trace = traces_dir / f"tier0_logistic__{suffix}.jsonl"
-    _write_tier0_trace(am_preds, model_id="tier0_alphamissense", out_path=am_trace)
-    _write_tier0_trace(lr_preds, model_id="tier0_logistic", out_path=lr_trace)
+    _write_tier0_trace(am_preds, model_id="tier0_alphamissense", pass_name=suffix, out_path=am_trace)
+    _write_tier0_trace(lr_preds, model_id="tier0_logistic", pass_name=suffix, out_path=lr_trace)
 
+    update_manifest(
+        args.manifest,
+        entry=RunManifestEntry(
+            run_id=f"tier0_alphamissense__{suffix}",
+            model_id="tier0_alphamissense",
+            provider="tier0_local",
+            pass_name=suffix,
+            tool_protocol="none",
+            dtype="float64",
+            n_completed=am_preds.height,
+            n_valid=am_preds.height,
+            api_cost_usd=0.0,
+        ),
+    )
     update_manifest(
         args.manifest,
         tier0_metadata=asdict(logistic.metadata),

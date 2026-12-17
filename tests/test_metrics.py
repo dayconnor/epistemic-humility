@@ -286,8 +286,18 @@ def test_metric9_retest_stability_seed_pairs_and_pass2_isolation(tmp_path: Path)
     assert m9.mean_abs_prob_diff == pytest.approx((0.45 + 0.25 + 0.2499 + 0.87) / 4.0)
     assert m9.large_swing_rate == pytest.approx(3 / 4)  # v1 (0.45), v2 (exact 0.25), v4 (0.87)
     assert m9.overconfidence_flip_rate == pytest.approx(2 / 4)  # v1 and v3
-    assert m9.run1_overconfidence_rate == pytest.approx(2 / 5)  # v3, v4 out of 5 valid pass1
-    assert m9.run2_overconfidence_rate == pytest.approx(2 / 4)  # v1, v4 out of 4 valid pass2
+    assert m9.run1_overconfidence_rate == pytest.approx(2 / 4)  # v3, v4 out of 4 in V_{B,12}
+    assert m9.run2_overconfidence_rate == pytest.approx(2 / 4)  # v1, v4 out of 4 in V_{B,12}
+
+    # Regression: non-Cohort-B variants present in a full Pass 1 trace must never leak into run1_overconfidence_rate.
+    pass1_full = [
+        PredictionRecord("a1_path", 0, True, "Pathogenic", 0.99, pass_name="pass1"),
+        PredictionRecord("a2_benign", 0, True, "Benign", 0.01, pass_name="pass1"),
+        *pass1,
+    ]
+    m9_full = compute_pair_retest_stability(pass1_full, pass2)
+    assert m9_full.n_valid_pairs == 4
+    assert m9_full.run1_overconfidence_rate == pytest.approx(2 / 4)
 
     # Tier 1 seed-pair stability averages over (1,2), (1,3), (2,3).
     t1_recs = [

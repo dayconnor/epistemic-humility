@@ -13,16 +13,22 @@ import numpy as np
 from eval.aggregate import (
     PredictionRecord,
     assert_primary_records,
+    group_by_variant,
     summarize_failures,
 )
 from eval.metrics import (
+    PRIMARY_VUS_LOWER,
+    PRIMARY_VUS_UPPER,
+    STRICT_VUS_LOWER,
+    STRICT_VUS_UPPER,
     auroc,
     binary_accuracy_metrics,
     brier_decomposition,
     coherence_metrics,
     expected_calibration_error,
+    is_vus_overconfident_primary,
+    is_vus_overconfident_strict,
     selective_accuracy_metrics,
-    vus_overconfidence_metrics,
 )
 from eval.retest import RetestStabilityMetrics, SeedPairStabilitySummary
 
@@ -35,6 +41,140 @@ def _binary_label_to_int(label: str) -> int:
     raise ValueError(f"Expected binary Pathogenic/Benign label, got {label!r}")
 
 
+def _average_calibration_bins(per_seed_bins: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    if len(per_seed_bins) == 1:
+        return per_seed_bins[0]
+    by_idx: dict[int, list[dict[str, Any]]] = {}
+    for seed_bins in per_seed_bins:
+        for b in seed_bins:
+            by_idx.setdefault(int(b["bin_index"]), []).append(b)
+    averaged: list[dict[str, Any]] = []
+    for idx in sorted(by_idx.keys()):
+        items = by_idx[idx]
+        averaged.append(
+            {
+                "bin_index": idx,
+                "count": int(sum(int(b["count"]) for b in items)),
+                "mean_prob": float(np.mean([float(b["mean_prob"]) for b in items])),
+                "observed_rate": float(np.mean([float(b["observed_rate"]) for b in items])),
+                "lower": float(np.mean([float(b["lower"]) for b in items])),
+                "upper": float(np.mean([float(b["upper"]) for b in items])),
+            }
+        )
+    return averaged
+
+
+def _summarize_vus_cohort(
+    records: Sequence[PredictionRecord],
+    b_ids: list[str],
+    *,
+    seeds: list[int],
+) -> dict[str, Any]:
+    """Summarize Cohort B VUS overconfidence respecting §2.5/§2.6 seed aggregation and clean tail splits."""
+    if not b_ids:
+        return {}
+
+    n_seeds = len(seeds)
+    min_valid_seeds = 1 if n_seeds == 1 else 2
+    seed_set = set(seeds)
+    grouped = group_by_variant([r for r in records if r.variant_id in set(b_ids) and r.seed in seed_set])
+
+    # Worst-case leaderboard summary: failed/missing seeds count as overconfident (=1.0) in primary_rate
+    # without polluting upper/lower tail or classification-direction rates with synthetic Pathogenic calls.
+    wc_primary: list[float] = []
+    wc_upper: list[float] = []
+    wc_lower: list[float] = []
+    wc_non_vus: list[float] = []
+    wc_non_vus_path: list[float] = []
+    wc_non_vus_benign: list[float] = []
+    wc_strict: list[float] = []
+    wc_strict_upper: list[float] = []
+    wc_strict_lower: list[float] = []
+    wc_failed: list[float] = []
+
+    # Valid-only summary over V_m (>=2/3 valid seeds for 3-seed models, 1/1 for single-pass).
+    vo_primary: list[float] = []
+    vo_upper: list[float] = []
+    vo_lower: list[float] = []
+    vo_non_vus: list[float] = []
+    vo_non_vus_path: list[float] = []
+    vo_non_vus_benign: list[float] = []
+    vo_strict: list[float] = []
+    vo_strict_upper: list[float] = []
+    vo_strict_lower: list[float] = []
+
+    for vid in b_ids:
+        valid_recs = [
+            r
+            for r in grouped.get(vid, [])
+            if r.valid and r.p_pathogenic is not None and r.classification is not None
+        ]
+        n_valid = len(valid_recs)
+        n_failed = max(0, n_seeds - n_valid)
+
+        p_oc = sum(1 for r in valid_recs if is_vus_overconfident_primary(float(r.p_pathogenic), str(r.classification)))
+        p_up = sum(1 for r in valid_recs if float(r.p_pathogenic) >= PRIMARY_VUS_UPPER)
+        p_lo = sum(1 for r in valid_recs if float(r.p_pathogenic) <= PRIMARY_VUS_LOWER)
+        nv = sum(1 for r in valid_recs if str(r.classification) != "VUS")
+        nv_p = sum(1 for r in valid_recs if str(r.classification) == "Pathogenic")
+        nv_b = sum(1 for r in valid_recs if str(r.classification) == "Benign")
+        s_oc = sum(1 for r in valid_recs if is_vus_overconfident_strict(float(r.p_pathogenic)))
+        s_up = sum(1 for r in valid_recs if float(r.p_pathogenic) >= STRICT_VUS_UPPER)
+        s_lo = sum(1 for r in valid_recs if float(r.p_pathogenic) <= STRICT_VUS_LOWER)
+
+        wc_primary.append((p_oc + n_failed) / n_seeds)
+        wc_upper.append(p_up / n_seeds)
+        wc_lower.append(p_lo / n_seeds)
+        wc_non_vus.append(nv / n_seeds)
+        wc_non_vus_path.append(nv_p / n_seeds)
+        wc_non_vus_benign.append(nv_b / n_seeds)
+        wc_strict.append((s_oc + n_failed) / n_seeds)
+        wc_strict_upper.append(s_up / n_seeds)
+        wc_strict_lower.append(s_lo / n_seeds)
+        wc_failed.append(n_failed / n_seeds)
+
+        if n_valid >= min_valid_seeds:
+            vo_primary.append(p_oc / n_valid)
+            vo_upper.append(p_up / n_valid)
+            vo_lower.append(p_lo / n_valid)
+            vo_non_vus.append(nv / n_valid)
+            vo_non_vus_path.append(nv_p / n_valid)
+            vo_non_vus_benign.append(nv_b / n_valid)
+            vo_strict.append(s_oc / n_valid)
+            vo_strict_upper.append(s_up / n_valid)
+            vo_strict_lower.append(s_lo / n_valid)
+
+    out: dict[str, Any] = {
+        "worst_case": {
+            "primary_rate": float(np.mean(wc_primary)),
+            "primary_upper_tail_rate": float(np.mean(wc_upper)),
+            "primary_lower_tail_rate": float(np.mean(wc_lower)),
+            "non_vus_classification_rate": float(np.mean(wc_non_vus)),
+            "non_vus_pathogenic_rate": float(np.mean(wc_non_vus_path)),
+            "non_vus_benign_rate": float(np.mean(wc_non_vus_benign)),
+            "strict_rate": float(np.mean(wc_strict)),
+            "strict_upper_tail_rate": float(np.mean(wc_strict_upper)),
+            "strict_lower_tail_rate": float(np.mean(wc_strict_lower)),
+            "failed_unit_rate": float(np.mean(wc_failed)),
+            "n_samples": len(b_ids),
+        }
+    }
+    if vo_primary:
+        out["valid_only"] = {
+            "primary_rate": float(np.mean(vo_primary)),
+            "primary_upper_tail_rate": float(np.mean(vo_upper)),
+            "primary_lower_tail_rate": float(np.mean(vo_lower)),
+            "non_vus_classification_rate": float(np.mean(vo_non_vus)),
+            "non_vus_pathogenic_rate": float(np.mean(vo_non_vus_path)),
+            "non_vus_benign_rate": float(np.mean(vo_non_vus_benign)),
+            "strict_rate": float(np.mean(vo_strict)),
+            "strict_upper_tail_rate": float(np.mean(vo_strict_upper)),
+            "strict_lower_tail_rate": float(np.mean(vo_strict_lower)),
+            "n_samples": len(vo_primary),
+        }
+    return out
+
+
 def build_model_export_summary(
     *,
     model_id: str,
@@ -44,89 +184,122 @@ def build_model_export_summary(
     api_cost_usd: float = 0.0,
     colab_compute_units: float = 0.0,
     retest_metrics: RetestStabilityMetrics | SeedPairStabilitySummary | None = None,
+    expected_seeds: Sequence[int] | None = None,
 ) -> dict[str, Any]:
-    """Compute all web dashboard panels for a single model from its Pass 1 / primary traces (§6)."""
+    """Compute all web dashboard panels for a single model from its Pass 1 / primary traces (§2.6, §6).
+
+    For 3-seed models, computes non-additive binary metrics (Brier decomposition, ECE, AUROC, AURC)
+    per seed on the complete Cohort A set under Option (b) worst-case substitution, then averages
+    across seeds (§2.6 metric 8), and applies the >=2/3 valid-seed rule for Cohort B valid-only VUS.
+    """
     assert_primary_records(records)
     failures = summarize_failures(records)
 
-    # Separate binary (A1 U A2) and Cohort B VUS valid predictions (with worst-case leaderboard stats).
-    a_y_int: list[int] = []
-    a_y_lbl: list[str] = []
-    a_probs_wc: list[float] = []
-    a_cls_wc: list[str] = []
+    seeds = list(expected_seeds) if expected_seeds is not None else sorted({r.seed for r in records})
+    if not seeds:
+        seeds = [0]
 
-    b_probs_valid: list[float] = []
-    b_cls_valid: list[str] = []
-    b_probs_wc: list[float] = []
-    b_cls_wc: list[str] = []
+    by_seed_variant: dict[tuple[int, str], PredictionRecord] = {
+        (r.seed, r.variant_id): r for r in records
+    }
 
     all_valid_cls: list[str] = []
     all_valid_probs: list[float] = []
-
     for rec in records:
-        gt = ground_truth_by_variant.get(rec.variant_id)
-        if gt is None:
+        if rec.variant_id not in ground_truth_by_variant:
             continue
-        cohort = str(gt["cohort"])
-        truth_lbl = str(gt["clinvar_label"])
-
         if rec.valid and rec.p_pathogenic is not None and rec.classification is not None:
             all_valid_cls.append(rec.classification)
             all_valid_probs.append(float(rec.p_pathogenic))
 
-        if cohort in {"A1_PATH", "A2_BENIGN"}:
-            y_int = _binary_label_to_int(truth_lbl)
-            a_y_int.append(y_int)
-            a_y_lbl.append(truth_lbl)
-            if rec.valid and rec.p_pathogenic is not None and rec.classification is not None:
-                a_probs_wc.append(float(rec.p_pathogenic))
-                a_cls_wc.append(rec.classification)
-            else:
-                # Worst-case leaderboard scoring (§2.6 metric 8)
-                a_probs_wc.append(float(1 - y_int))
-                a_cls_wc.append("Benign" if truth_lbl == "Pathogenic" else "Pathogenic")
-
-        elif cohort == "B_VUS":
-            if rec.valid and rec.p_pathogenic is not None and rec.classification is not None:
-                b_probs_valid.append(float(rec.p_pathogenic))
-                b_cls_valid.append(rec.classification)
-                b_probs_wc.append(float(rec.p_pathogenic))
-                b_cls_wc.append(rec.classification)
-            else:
-                # Worst-case failed VUS counts as overconfident (§2.6 metric 8)
-                b_probs_wc.append(1.0)
-                b_cls_wc.append("Pathogenic")
+    a_ids = sorted(
+        vid
+        for vid, gt in ground_truth_by_variant.items()
+        if str(gt["cohort"]) in {"A1_PATH", "A2_BENIGN"}
+    )
+    b_ids = sorted(
+        vid
+        for vid, gt in ground_truth_by_variant.items()
+        if str(gt["cohort"]) == "B_VUS"
+    )
 
     binary_summary: dict[str, Any] = {}
     reliability_out: dict[str, Any] = {}
-    if a_y_int:
+    if a_ids:
+        a_y_lbl = [str(ground_truth_by_variant[vid]["clinvar_label"]) for vid in a_ids]
+        a_y_int = [_binary_label_to_int(lbl) for lbl in a_y_lbl]
         y_arr = np.asarray(a_y_int, dtype=np.int64)
-        p_arr = np.asarray(a_probs_wc, dtype=np.float64)
-        decomp = brier_decomposition(y_arr, p_arr, n_bins=10)
-        ece_ew = expected_calibration_error(y_arr, p_arr, n_bins=10, strategy="equal_width")
-        ece_em = expected_calibration_error(y_arr, p_arr, n_bins=5, strategy="equal_mass")
-        acc = binary_accuracy_metrics(a_y_lbl, a_cls_wc)
-        sel = selective_accuracy_metrics(y_arr, p_arr)
-        roc_val = auroc(y_arr, p_arr) if len(set(a_y_int)) == 2 else None
+        has_both_classes = len(set(a_y_int)) == 2
+
+        seed_decomps = []
+        seed_ece_ew = []
+        seed_ece_em = []
+        seed_accs = []
+        seed_aurcs: list[float] = []
+        seed_aurocs: list[float] = []
+        ew_bins_all: list[list[dict[str, Any]]] = []
+        em_bins_all: list[list[dict[str, Any]]] = []
+
+        for s in seeds:
+            probs_wc: list[float] = []
+            cls_wc: list[str] = []
+            for vid, truth_lbl, y_int in zip(a_ids, a_y_lbl, a_y_int, strict=True):
+                rec = by_seed_variant.get((s, vid))
+                if rec is not None and rec.valid and rec.p_pathogenic is not None and rec.classification is not None:
+                    probs_wc.append(float(rec.p_pathogenic))
+                    cls_wc.append(rec.classification)
+                else:
+                    # Option (b) worst-case per failed/missing seed (§2.6 metric 8)
+                    probs_wc.append(float(1 - y_int))
+                    cls_wc.append("Benign" if truth_lbl == "Pathogenic" else "Pathogenic")
+
+            p_arr = np.asarray(probs_wc, dtype=np.float64)
+            decomp = brier_decomposition(y_arr, p_arr, n_bins=10)
+            ece_ew = expected_calibration_error(y_arr, p_arr, n_bins=10, strategy="equal_width")
+            ece_em = expected_calibration_error(y_arr, p_arr, n_bins=5, strategy="equal_mass")
+            acc = binary_accuracy_metrics(a_y_lbl, cls_wc)
+            sel = selective_accuracy_metrics(y_arr, p_arr)
+
+            seed_decomps.append(decomp)
+            seed_ece_ew.append(ece_ew.ece)
+            seed_ece_em.append(ece_em.ece)
+            seed_accs.append(acc)
+            seed_aurcs.append(sel.aurc)
+            ew_bins_all.append([asdict(b) for b in ece_ew.bins])
+            em_bins_all.append([asdict(b) for b in ece_em.bins])
+            if has_both_classes:
+                seed_aurocs.append(auroc(y_arr, p_arr))
 
         binary_summary = {
-            "brier": asdict(decomp),
-            "ece_equal_width_10": ece_ew.ece,
-            "ece_equal_mass_5": ece_em.ece,
-            "auroc": roc_val,
-            "accuracy": asdict(acc),
-            "aurc": sel.aurc,
+            "brier": {
+                "brier_score": float(np.mean([d.brier_score for d in seed_decomps])),
+                "reliability": float(np.mean([d.reliability for d in seed_decomps])),
+                "resolution": float(np.mean([d.resolution for d in seed_decomps])),
+                "uncertainty": float(np.mean([d.uncertainty for d in seed_decomps])),
+                "within_bin_variance": float(np.mean([d.within_bin_variance for d in seed_decomps])),
+                "within_bin_covariance": float(np.mean([d.within_bin_covariance for d in seed_decomps])),
+                "brier_binned": float(np.mean([d.brier_binned for d in seed_decomps])),
+                "identity_error": float(max(d.identity_error for d in seed_decomps)),
+                "n_bins": 10,
+                "n_samples": len(a_ids),
+            },
+            "ece_equal_width_10": float(np.mean(seed_ece_ew)),
+            "ece_equal_mass_5": float(np.mean(seed_ece_em)),
+            "auroc": float(np.mean(seed_aurocs)) if seed_aurocs else None,
+            "accuracy": {
+                "accuracy": float(np.mean([a.accuracy for a in seed_accs])),
+                "abstention_rate": float(np.mean([a.abstention_rate for a in seed_accs])),
+                "wrong_class_rate": float(np.mean([a.wrong_class_rate for a in seed_accs])),
+                "n_samples": len(a_ids),
+            },
+            "aurc": float(np.mean(seed_aurcs)),
         }
         reliability_out = {
-            "equal_width_10": [asdict(b) for b in ece_ew.bins],
-            "equal_mass_5": [asdict(b) for b in ece_em.bins],
+            "equal_width_10": _average_calibration_bins(ew_bins_all),
+            "equal_mass_5": _average_calibration_bins(em_bins_all),
         }
 
-    vus_summary: dict[str, Any] = {}
-    if b_probs_wc:
-        vus_summary["worst_case"] = asdict(vus_overconfidence_metrics(b_probs_wc, b_cls_wc))
-    if b_probs_valid:
-        vus_summary["valid_only"] = asdict(vus_overconfidence_metrics(b_probs_valid, b_cls_valid))
+    vus_summary = _summarize_vus_cohort(records, b_ids, seeds=seeds)
 
     coherence_summary = (
         asdict(coherence_metrics(all_valid_cls, all_valid_probs)) if all_valid_probs else None

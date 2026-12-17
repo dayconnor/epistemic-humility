@@ -82,10 +82,20 @@ def compute_pair_retest_stability(
             oc_flips += 1
 
     run1_oc = float(
-        np.mean([is_vus_overconfident_primary(float(r.p_pathogenic), str(r.classification)) for r in map1.values()])  # type: ignore[arg-type]
+        np.mean(
+            [
+                is_vus_overconfident_primary(float(map1[vid].p_pathogenic), str(map1[vid].classification))  # type: ignore[arg-type]
+                for vid in valid_pair_ids
+            ]
+        )
     )
     run2_oc = float(
-        np.mean([is_vus_overconfident_primary(float(r.p_pathogenic), str(r.classification)) for r in map2.values()])  # type: ignore[arg-type]
+        np.mean(
+            [
+                is_vus_overconfident_primary(float(map2[vid].p_pathogenic), str(map2[vid].classification))  # type: ignore[arg-type]
+                for vid in valid_pair_ids
+            ]
+        )
     )
 
     return RetestStabilityMetrics(
