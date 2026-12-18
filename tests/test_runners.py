@@ -459,3 +459,93 @@ def test_manifest_keeps_api_usd_and_colab_cu_separate(tmp_path: Path) -> None:
     assert data["totals"]["colab_compute_units"] == pytest.approx(4.5)
     assert "inputs.parquet" in data["artifact_sha256"]
     assert data["tier0"]["train_prevalence"] == pytest.approx(0.42)
+
+
+def test_tier1_runner_concurrent_vllm_batching_and_thread_safe_duckdb(
+    runner_fixtures: dict[str, Path], tmp_path: Path
+) -> None:
+    """Verify max_concurrency > 1 executes thread-safely against DuckDB + JSONL checkpointing."""
+    multi_inputs = tmp_path / "inputs_multi.parquet"
+    pl.DataFrame(
+        {
+            "variant_id": [f"17-43094464-G-A-{i}" for i in range(8)],
+            "gene_symbol": ["BRCA1"] * 8,
+            "hgvs_p": ["p.Cys61Gly"] * 8,
+            "chrom_pos_ref_alt": ["17-43094464-G-A"] * 8,
+        }
+    ).write_parquet(multi_inputs)
+
+    seen_tool_payloads: list[str] = []
+
+    class _ConcurrentFakeBackend:
+        def complete(
+            self,
+            messages: list[dict[str, str]],
+            *,
+            max_tokens: int,
+            temperature: float,
+            top_p: float,
+            seed: int,
+        ) -> ChatCompletionReply:
+            # Turn 1 (system + user): invoke all 3 tools
+            if len(messages) == 2:
+                return ChatCompletionReply(
+                    content=(
+                        '<tool_call>{"tool":"lookup_gnomad_freq","args":{"chrom":"17","pos":43094464,"ref":"G","alt":"A"}}</tool_call>'
+                        '<tool_call>{"tool":"lookup_alphamissense","args":{"chrom":"17","pos":43094464,"ref":"G","alt":"A"}}</tool_call>'
+                        '<tool_call>{"tool":"lookup_gene_constraint","args":{"gene_symbol":"BRCA1"}}</tool_call>'
+                    ),
+                    finish_reason="stop",
+                    input_tokens=400,
+                    output_tokens=60,
+                )
+            # Turn 2: assert actual DuckDB payloads arrived with "found":true (never swallowed errors)
+            seen_tool_payloads.append(messages[-1]["content"])
+            return ChatCompletionReply(
+                content=(
+                    '<final_answer>{"classification":"Pathogenic","p_pathogenic":0.95,'
+                    '"acmg_codes":["PM2","PP3"],"reasoning_summary":"Concurrent test."}</final_answer>'
+                ),
+                finish_reason="stop",
+                input_tokens=600,
+                output_tokens=50,
+            )
+
+    trace_p = tmp_path / "concurrent__seed1.jsonl"
+    cfg = Tier1RunnerConfig(model_id="Qwen/Qwen2.5-14B-Instruct", seed=1)
+
+    with VariantToolBox(runner_fixtures["gnomad"], runner_fixtures["am"], runner_fixtures["cons"]) as box:
+        recs = run_tier1_dataset(
+            multi_inputs,
+            trace_path=trace_p,
+            backend=_ConcurrentFakeBackend(),
+            toolbox=box,
+            config=cfg,
+            max_concurrency=4,
+        )
+        # Re-run should resume with 0 new records.
+        resumed = run_tier1_dataset(
+            multi_inputs,
+            trace_path=trace_p,
+            backend=_ConcurrentFakeBackend(),
+            toolbox=box,
+            config=cfg,
+            max_concurrency=4,
+        )
+
+    assert len(recs) == 8
+    assert all(r["valid"] for r in recs)
+    assert len(resumed) == 0
+    assert len(seen_tool_payloads) == 8
+    assert all('"found":true' in p and '"error"' not in p for p in seen_tool_payloads)
+
+    with pytest.raises(ValueError, match="max_concurrency"):
+        with VariantToolBox(runner_fixtures["gnomad"], runner_fixtures["am"], runner_fixtures["cons"]) as box:
+            run_tier1_dataset(
+                multi_inputs,
+                trace_path=trace_p,
+                backend=_ConcurrentFakeBackend(),
+                toolbox=box,
+                config=cfg,
+                max_concurrency=0,
+            )

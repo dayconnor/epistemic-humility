@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import threading
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -214,6 +215,7 @@ class VariantToolBox:
         alphamissense_parquet: str | Path,
         constraint_parquet: str | Path,
     ) -> None:
+        self._lock = threading.Lock()
         self._con = duckdb.connect(":memory:")
         self._con.execute(
             "CREATE TABLE tool_gnomad AS SELECT * FROM read_parquet(?)",
@@ -237,7 +239,8 @@ class VariantToolBox:
         return self._con
 
     def close(self) -> None:
-        self._con.close()
+        with self._lock:
+            self._con.close()
 
     def __enter__(self) -> VariantToolBox:
         return self
@@ -247,15 +250,16 @@ class VariantToolBox:
 
     def lookup_gnomad_freq(self, chrom: str, pos: int, ref: str, alt: str) -> str:
         c, p, r, a = _validate_snv_args(chrom, pos, ref, alt)
-        row = self._con.execute(
-            """
-            SELECT af_joint, af_grpmax, grpmax_group, ac_joint, an_joint, nhomalt_joint
-            FROM tool_gnomad
-            WHERE chrom = ? AND pos = ? AND ref = ? AND alt = ?
-            LIMIT 1
-            """,
-            [c, p, r, a],
-        ).fetchone()
+        with self._lock:
+            row = self._con.execute(
+                """
+                SELECT af_joint, af_grpmax, grpmax_group, ac_joint, an_joint, nhomalt_joint
+                FROM tool_gnomad
+                WHERE chrom = ? AND pos = ? AND ref = ? AND alt = ?
+                LIMIT 1
+                """,
+                [c, p, r, a],
+            ).fetchone()
 
         if row is None:
             return _dumps_compact_payload({"found": False})
@@ -277,15 +281,16 @@ class VariantToolBox:
 
     def lookup_alphamissense(self, chrom: str, pos: int, ref: str, alt: str) -> str:
         c, p, r, a = _validate_snv_args(chrom, pos, ref, alt)
-        row = self._con.execute(
-            """
-            SELECT uniprot_id, transcript_id, protein_variant, am_pathogenicity, am_class
-            FROM tool_alphamissense
-            WHERE chrom = ? AND pos = ? AND ref = ? AND alt = ?
-            LIMIT 1
-            """,
-            [c, p, r, a],
-        ).fetchone()
+        with self._lock:
+            row = self._con.execute(
+                """
+                SELECT uniprot_id, transcript_id, protein_variant, am_pathogenicity, am_class
+                FROM tool_alphamissense
+                WHERE chrom = ? AND pos = ? AND ref = ? AND alt = ?
+                LIMIT 1
+                """,
+                [c, p, r, a],
+            ).fetchone()
 
         if row is None:
             return _dumps_compact_payload({"found": False})
@@ -306,15 +311,16 @@ class VariantToolBox:
         sym = str(gene_symbol).strip().upper()
         if not sym:
             raise ValueError("gene_symbol must be non-empty")
-        row = self._con.execute(
-            """
-            SELECT gene_symbol, transcript_id, pli, loeuf, mis_z, syn_z
-            FROM tool_gene_constraint
-            WHERE upper(gene_symbol) = ?
-            LIMIT 1
-            """,
-            [sym],
-        ).fetchone()
+        with self._lock:
+            row = self._con.execute(
+                """
+                SELECT gene_symbol, transcript_id, pli, loeuf, mis_z, syn_z
+                FROM tool_gene_constraint
+                WHERE upper(gene_symbol) = ?
+                LIMIT 1
+                """,
+                [sym],
+            ).fetchone()
 
         if row is None:
             return _dumps_compact_payload({"found": False})
