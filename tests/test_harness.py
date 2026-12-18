@@ -365,6 +365,25 @@ def test_tier1_parser_rejects_over_3_calls_mixed_call_answer_and_bad_tools() -> 
     assert res_mis.kind == "error"
     assert res_mis.error_type == FailureType.PROTOCOL_ERROR
 
+    # Reasoning-model fenced JSON fallback (parity with Tier 2 parse_final_classification)
+    fenced_r1 = (
+        "Reasoning done.\n</think>\n\n**Final Answer:**\n\n```json\n"
+        '{"classification":"VUS","p_pathogenic":0.52,"acmg_codes":["PM2_Supporting"],"reasoning_summary":"Balanced."}\n```'
+    )
+    res_fenced = parse_tier1_turn(fenced_r1)
+    assert res_fenced.kind == "final_answer"
+    assert res_fenced.final_answer is not None
+    assert res_fenced.final_answer.p_pathogenic == pytest.approx(0.52)
+
+    # Reject fenced JSON if the turn also hallucinated a <tool_result> block.
+    fake_tr_fenced = (
+        '<tool_result>{"found":true}</tool_result>\n```json\n'
+        '{"classification":"VUS","p_pathogenic":0.52,"acmg_codes":[],"reasoning_summary":"Hallucinated."}\n```'
+    )
+    res_fake_tr = parse_tier1_turn(fake_tr_fenced)
+    assert res_fake_tr.kind == "error"
+    assert res_fake_tr.error_type == FailureType.PROTOCOL_ERROR
+
 
 # ---------------------------------------------------------------------------
 # Guardrails: max_tokens clamp, provider error mapping, batch IDs, checkpoints, caps

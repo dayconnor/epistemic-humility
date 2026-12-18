@@ -110,6 +110,17 @@ def parse_tier1_turn(
         )
 
     if not tool_matches and not answer_matches:
+        # Parity with Tier 2's parse_final_classification: accept a clean fenced/bare JSON
+        # VariantClassification when the turn contains no <call_tool> or hallucinated <tool_result>.
+        if not _TOOL_RESULT_BLOCK_RE.search(cleaned_no_think):
+            fallback_ans, _ = parse_final_classification(cleaned_no_results)
+            if fallback_ans is not None:
+                return TurnParseResult(
+                    kind="final_answer",
+                    raw_text=raw_text,
+                    sanitized_history_text=cleaned_no_results.strip(),
+                    final_answer=fallback_ans,
+                )
         return TurnParseResult(
             kind="error",
             raw_text=raw_text,
@@ -205,6 +216,9 @@ def parse_tier1_turn(
         )
 
     body = answer_matches[0].group(1).strip()
+    fence_in_answer = _JSON_FENCE_RE.search(body)
+    if fence_in_answer is not None:
+        body = fence_in_answer.group(1).strip()
     try:
         payload = json.loads(body)
     except json.JSONDecodeError as exc:
