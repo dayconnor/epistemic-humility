@@ -468,7 +468,7 @@ Each item gets a recorded source (file header, directory listing, paper table, m
 - [x] Each provider's batch window and maximum results retention (verified 2026-12-17: Anthropic 24h / 29-day retention; OpenAI 24h / 30-day retention; Google 24h target / 48h `JOB_STATE_EXPIRED`)
 
 **Open (live-account & Phase 2 `dev_smoke_test` checks):**
-- [ ] `gpt-6.2-sol` Batch API access *(verify on live OpenAI account tier during Phase 2 `dev_smoke_test`)*
-- [ ] `gemini-4-neon` Flex availability on an AI Studio key *(verify on live AI Studio key during Phase 2 `dev_smoke_test`)*
+- [x] `gpt-6.2-sol` Batch API access *(verified live 2026-12-17 on Phase 2 `dev_smoke_test`: 20/20 valid, 2 Batch rounds, 4m 25s, \$0.136)*
+- [x] `gemini-4-neon` Flex availability on an AI Studio key *(verified live 2026-12-17 on Phase 2 `dev_smoke_test`: `serviceTier="flex"`, 19/20 valid, 18m 41s, \$0.892)*
 - [ ] Colab A100 / 80 GB availability
 - [ ] Tier 2B remaining: Qwen 3.8 Flash model ID, pricing, knowledge cutoff (if published), native function-calling support, and confirmed reasoning-state rule + serving precision for both Tier 2B models on `dev_smoke_test`

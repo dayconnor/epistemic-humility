@@ -3,7 +3,8 @@
 **Author:** Connor Day  
 **Freeze Date:** 2026-12-16  
 **Spec Version:** v0.7 ([clinical_variant_calibration_spec.md](clinical_variant_calibration_spec.md))  
-**Code Commit at Freeze:** `64ba682`  
+**Code Commit at Phase 1 Freeze:** `64ba682`  
+**Frozen `src/eval/` Commit Hash (Phase 2 Freeze):** `8d14e6a`  
 **Global Seed:** `20261203`  
 
 Committed before any test-cohort model run or prompt tuning on test variants (§2.0 rule 1). All ground-truth labels (`variants_ground_truth.parquet`) and Cohort B retest inputs (`inputs_retest.parquet`) are stored strictly outside this repository in `$VCB_HOLDOUT_DIR` (`~/vcb-holdout/`).
@@ -92,7 +93,20 @@ Verified gnomAD v4.1 joint VCF `##INFO` headers (`2026-12-16`):
 | **`deepseek-flash` (DeepSeek API)** | `DeepSeek-V4.1-Flash-1214` (released Dec 14, 2026); thinking mode with tools requires passing `reasoning_content` back verbatim across tool turns (otherwise HTTP 400); off-peak \$0.15/\$0.60, cache hit \$0.003. | DeepSeek API docs |
 | **`qwen3.8-flash` (Model Studio / OpenRouter)** | Knowledge cutoff unpublished (mid/late 2026 release; exploratory on Cohort C); ~\$0.15/\$0.47 per MTok. | Alibaba Cloud Model Studio / OpenRouter docs |
 
-*Remaining live-account console checks to confirm on Phase 2 `dev_smoke_test`: `gpt-6.2-sol` Batch API access on the OpenAI account tier, `gemini-4-neon` Flex availability on the AI Studio key, and Colab A100 80 GB availability (D4).*
+*Live-account console checks verified on `2026-12-17` during Phase 2 `dev_smoke_test`: `gpt-6.2-sol` Batch API access confirmed (20/20 valid, 2 rounds, 4m 25s, \$0.136); `gemini-4-neon` Flex (`serviceTier="flex"`) confirmed on AI Studio key (19/20 valid, 18m 41s, \$0.892); OpenRouter `qwen/qwen3.8-flash` pinned route confirmed (`alibaba` -> `qwen/qwen3.8-flash-20260826`, 20/20 valid, \$0.033). Remaining GPU check: Colab A100 80 GB availability (D4).*
+
+### 3c. Phase 2 Tier 2 `dev_smoke_test` Calibration & Locked Guardrails (`2026-12-17`)
+
+All 5 Tier 2 models completed the 20-variant `dev_smoke_test` (`data/parquet/inputs_dev.parquet` -> `results/traces/dev/`) with **0 API errors, 0 refusals, and 0.0% schema retries** across all 100 calls. Accordingly, the §4.2 `submit_classification` fallback stays **OFF** (`false`) for all 5 models (full raw-JSON protocol parity with Tier 1). Because `deepseek-flash` hit 2 truncations at `max_tokens=8192` (~8.5k output tokens), Phase 4 Tier 2 runs lock `max_tokens=16384` across all Tier 2 models (§4.3).
+
+| Phase 4 Order | Model (Pinned Route) | Valid (20v) | Cache Hit | Median Tokens | 3× Token Cap | Dev Cost | Projected Main (238v) | Main Spend Halt (+20%) | Retest Est. / Halt (45v) |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **1** | `qwen/qwen3.8-flash` (`openrouter:alibaba`) | `20/20` | `0.0%` | `5,415` | `16,245` | \$0.0329 | \$0.3916 | **\$0.4699** | — |
+| **2** | `deepseek-flash` (`deepseek:sync`) | `18/20` | `78.0%` | `6,469` | `19,406` | \$0.0386 | \$0.4590 | **\$0.5508** | — |
+| **3** | `gpt-6.2-sol` (`openai:batch`) | `20/20` | `0.0%` | `2,940` | `8,820` | \$0.1360 | \$1.6182 | **\$1.9418** | \$0.3060 / **\$0.3672** |
+| **4** | `claude-opus-5-5` (`anthropic:batch`) | `20/20` | `78.0%` | `5,313` | `15,938` | \$0.2668 | \$3.1754 | **\$3.8105** | \$0.6004 / **\$0.7205** |
+| **5** | `gemini-4-neon` (`gemini:flex`) | `19/20` | `3.0%` | `6,047` | `18,141` | \$0.8917 | \$10.6111 | **\$12.7333** | \$2.0063 / **\$2.4076** |
+| — | **Total Tier 2** | **97/100** | — | — | — | **\$1.3660** | **\$16.2553** | — | **\$2.9127** |
 
 ---
 
