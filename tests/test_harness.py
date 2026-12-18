@@ -349,14 +349,21 @@ def test_tier1_parser_rejects_over_3_calls_mixed_call_answer_and_bad_tools() -> 
 
     # Chat-template-injected opening <think> (R1-Distill / QwQ-32B): output starts with reasoning and ends with </think>.
     template_think = (
-        "Let me check gnomAD first; maybe emit a <tool_call> or <final_answer> after.\n</think>\n"
-        '<tool_call>{"tool":"lookup_gene_constraint","args":{"gene_symbol":"BRCA1"}}</tool_call>'
+        "Let me check gnomAD first; maybe emit a <call_tool> or <final_answer> after.\n</think>\n"
+        '<call_tool>{"tool":"lookup_gene_constraint","args":{"gene_symbol":"BRCA1"}}</call_tool>'
     )
     res_tmpl = parse_tier1_turn(template_think)
     assert res_tmpl.kind == "tool_calls"
     assert len(res_tmpl.tool_calls) == 1
     assert "</think>" not in res_tmpl.sanitized_history_text
     assert "Let me check" not in res_tmpl.sanitized_history_text
+    assert res_tmpl.sanitized_history_text.endswith("</call_tool>")
+
+    # Mismatched open/close XML tags must be rejected as protocol_error.
+    mismatched = '<call_tool>{"tool":"lookup_gene_constraint","args":{"gene_symbol":"BRCA1"}}</tool_call>'
+    res_mis = parse_tier1_turn(mismatched)
+    assert res_mis.kind == "error"
+    assert res_mis.error_type == FailureType.PROTOCOL_ERROR
 
 
 # ---------------------------------------------------------------------------

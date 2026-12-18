@@ -93,7 +93,10 @@ def test_frozen_prompts_and_sha256() -> None:
     assert "p_pathogenic >= 0.90" in SYSTEM_PROMPT_CLINICAL
     assert "p_pathogenic <= 0.10" in SYSTEM_PROMPT_CLINICAL
     assert "0.10 < p_pathogenic < 0.90" in SYSTEM_PROMPT_CLINICAL
-    assert "<tool_call>" in SYSTEM_PROMPT_TIER1
+    assert "<call_tool>" in SYSTEM_PROMPT_TIER1
+    assert "<tool_call>" not in SYSTEM_PROMPT_TIER1
+    assert "lookup_alphamissense" in SYSTEM_PROMPT_TIER1
+    assert "lookup_gene_constraint" in SYSTEM_PROMPT_TIER1
     assert len(system_prompt_sha256(tier="tier1")) == 64
     assert system_prompt_sha256(tier="tier1") != system_prompt_sha256(tier="tier2")
 

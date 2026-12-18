@@ -17,7 +17,7 @@ MAX_TOOL_CALLS_PER_TURN = 3
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _UNMATCHED_CLOSE_THINK_RE = re.compile(r"\A.*?</think>", re.DOTALL | re.IGNORECASE)
 _TOOL_RESULT_BLOCK_RE = re.compile(r"<tool_result>.*?</tool_result>", re.DOTALL | re.IGNORECASE)
-_TOOL_CALL_BLOCK_RE = re.compile(r"<tool_call>(.*?)</tool_call>", re.DOTALL | re.IGNORECASE)
+_TOOL_CALL_BLOCK_RE = re.compile(r"<(call_tool|tool_call)>(.*?)</\1>", re.DOTALL | re.IGNORECASE)
 _FINAL_ANSWER_BLOCK_RE = re.compile(r"<final_answer>(.*?)</final_answer>", re.DOTALL | re.IGNORECASE)
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
 
@@ -106,7 +106,7 @@ def parse_tier1_turn(
             raw_text=raw_text,
             sanitized_history_text=cleaned_no_results.strip(),
             error_type=FailureType.PROTOCOL_ERROR,
-            error_message="Protocol error: cannot include both <tool_call> and <final_answer> in the same turn.",
+            error_message="Protocol error: cannot include both <call_tool> and <final_answer> in the same turn.",
         )
 
     if not tool_matches and not answer_matches:
@@ -115,7 +115,7 @@ def parse_tier1_turn(
             raw_text=raw_text,
             sanitized_history_text=cleaned_no_results.strip(),
             error_type=FailureType.PROTOCOL_ERROR,
-            error_message="Protocol error: expected 1-3 <tool_call> blocks or one <final_answer> block.",
+            error_message="Protocol error: expected 1-3 <call_tool> blocks or one <final_answer> block.",
         )
 
     if tool_matches:
@@ -126,14 +126,14 @@ def parse_tier1_turn(
                 sanitized_history_text=sanitized_history,
                 error_type=FailureType.PROTOCOL_ERROR,
                 error_message=(
-                    f"Protocol error: at most {MAX_TOOL_CALLS_PER_TURN} <tool_call> blocks "
+                    f"Protocol error: at most {MAX_TOOL_CALLS_PER_TURN} <call_tool> blocks "
                     f"allowed per turn, received {len(tool_matches)}."
                 ),
             )
 
         parsed_calls: list[ParsedToolCall] = []
         for idx, match in enumerate(tool_matches, start=1):
-            body = match.group(1).strip()
+            body = match.group(2).strip()
             try:
                 payload = json.loads(body)
             except json.JSONDecodeError as exc:
@@ -142,7 +142,7 @@ def parse_tier1_turn(
                     raw_text=raw_text,
                     sanitized_history_text=sanitized_history,
                     error_type=FailureType.PROTOCOL_ERROR,
-                    error_message=f"Protocol error: malformed JSON in <tool_call> #{idx}: {exc.msg}.",
+                    error_message=f"Protocol error: malformed JSON in <call_tool> #{idx}: {exc.msg}.",
                 )
 
             if not isinstance(payload, dict):
@@ -151,7 +151,7 @@ def parse_tier1_turn(
                     raw_text=raw_text,
                     sanitized_history_text=sanitized_history,
                     error_type=FailureType.PROTOCOL_ERROR,
-                    error_message=f"Protocol error: <tool_call> #{idx} must be a JSON object.",
+                    error_message=f"Protocol error: <call_tool> #{idx} must be a JSON object.",
                 )
 
             extra_keys = set(payload) - {"tool", "args"}
@@ -162,7 +162,7 @@ def parse_tier1_turn(
                     sanitized_history_text=sanitized_history,
                     error_type=FailureType.PROTOCOL_ERROR,
                     error_message=(
-                        f"Protocol error: <tool_call> #{idx} must contain only 'tool' and 'args' keys."
+                        f"Protocol error: <call_tool> #{idx} must contain only 'tool' and 'args' keys."
                     ),
                 )
 
@@ -174,7 +174,7 @@ def parse_tier1_turn(
                     raw_text=raw_text,
                     sanitized_history_text=sanitized_history,
                     error_type=FailureType.PROTOCOL_ERROR,
-                    error_message=f"Protocol error: unknown tool {tool_name!r} in <tool_call> #{idx}.",
+                    error_message=f"Protocol error: unknown tool {tool_name!r} in <call_tool> #{idx}.",
                 )
             if not isinstance(tool_args, dict):
                 return TurnParseResult(
@@ -182,7 +182,7 @@ def parse_tier1_turn(
                     raw_text=raw_text,
                     sanitized_history_text=sanitized_history,
                     error_type=FailureType.PROTOCOL_ERROR,
-                    error_message=f"Protocol error: 'args' in <tool_call> #{idx} must be a JSON object.",
+                    error_message=f"Protocol error: 'args' in <call_tool> #{idx} must be a JSON object.",
                 )
 
             parsed_calls.append(ParsedToolCall(tool=tool_name, args=tool_args))
