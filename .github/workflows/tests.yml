@@ -1,0 +1,51 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --locked
+
+      - name: Run pytest
+        run: uv run pytest -v
+
+      - name: Check clean 4-package imports
+        run: |
+          uv run python -c "import harness"
+          uv run python -c "import eval"
+          uv run python -c "import etl"
+          uv run python -c "import env"
+
+      - name: Verify frozen prompt SHA-256 digests
+        run: |
+          uv run python - <<'PY'
+          import hashlib
+          from pathlib import Path
+          from harness.prompts import SYSTEM_PROMPT_CLINICAL, SYSTEM_PROMPT_TIER1
+
+          pr = Path("preregistration.md").read_text(encoding="utf-8")
+          h1 = hashlib.sha256(SYSTEM_PROMPT_CLINICAL.encode()).hexdigest()
+          h2 = hashlib.sha256(SYSTEM_PROMPT_TIER1.encode()).hexdigest()
+          assert h1 in pr and h2 in pr, (h1, h2)
+          print("PROMPTS OK:", h1[:12], h2[:12])
+          PY
+
+      - name: Smoke-test trace inspector on exported JSON
+        run: uv run python scripts/inspect_traces.py --from-web-json --summary
+
+      - name: Build root and environment wheels
+        run: |
+          uv build --wheel --out-dir dist_ci
+          uv build --wheel environments/clinical_variant_calibration --out-dir dist_ci
