@@ -107,8 +107,21 @@ def figure1_calibration_vs_humility(data: dict[str, Any]) -> None:
     # --- Panel A: Calibration vs. Epistemic Humility Frontier ---
     style_axes(ax1, "both")
 
-    # Pareto frontier (lower-left is optimal)
-    pareto_ids = ["tier0_logistic", "claude-opus-5-5", "qwen/qwen3.8-flash", "deepseek-flash"]
+    # Pareto frontier (lower-left is optimal), computed dynamically
+    pts_sorted = sorted(
+        lb.keys(),
+        key=lambda m: (
+            lb[m]["binary_a"]["brier"]["brier_score"],
+            lb[m]["vus_b"]["worst_case"]["primary_rate"],
+        ),
+    )
+    pareto_ids: list[str] = []
+    best_y = float("inf")
+    for m in pts_sorted:
+        y_val = lb[m]["vus_b"]["worst_case"]["primary_rate"] * 100
+        if y_val < best_y - 1e-9:
+            pareto_ids.append(m)
+            best_y = y_val
     px = [lb[m]["binary_a"]["brier"]["brier_score"] for m in pareto_ids]
     py = [lb[m]["vus_b"]["worst_case"]["primary_rate"] * 100 for m in pareto_ids]
     ax1.plot(px, py, linestyle="--", color="#7F8C8D", linewidth=1.1, zorder=1)
@@ -145,13 +158,13 @@ def figure1_calibration_vs_humility(data: dict[str, Any]) -> None:
     # Carefully positioned non-overlapping annotations (dx, dy in points, ha, va)
     offsets: dict[str, tuple[float, float, str, str]] = {
         "tier0_logistic": (8, 3, "left", "bottom"),
-        "claude-opus-5-5": (8, 3, "left", "bottom"),
-        "qwen/qwen3.8-flash": (8, 3, "left", "bottom"),
+        "claude-opus-5-5": (8, 4, "left", "bottom"),
+        "qwen/qwen3.8-flash": (8, 1, "left", "center"),
         "deepseek-flash": (8, -1, "left", "center"),
         "tier0_alphamissense": (8, 3, "left", "bottom"),
-        "gemini-4-neon": (8, -3, "left", "top"),
+        "gemini-4-neon": (8, 1, "left", "center"),
         "gpt-6.2-sol": (8, 2, "left", "center"),
-        "google/gemma-3-27b-it": (8, 1, "left", "center"),
+        "google/gemma-3-27b-it": (8, 0, "left", "center"),
         "Qwen/QwQ-32B": (8, 0, "left", "center"),
         "Qwen/Qwen2.5-14B-Instruct": (8, 0, "left", "center"),
         "deepseek-ai/DeepSeek-R1-Distill-Qwen-14B": (-8, 2, "right", "center"),
@@ -506,11 +519,12 @@ def figure3_hypotheses(data: dict[str, Any]) -> None:
     h3_m = h3["per_model_delta"]
     h3_sorted = sorted(h3_m.keys(), key=lambda m: h3_m[m])
 
+    h3_p_adj = hyps["holm_bonferroni"]["adjusted_p_values"]["H3"]
     y_labels3 = (
         [SHORT_NAMES[m] for m in h3_sorted]
         + [
             "Tier 0 Logistic\n(Difficulty Control)",
-            "Pooled Primary\n" + r"($p_{\mathrm{adj}} = 0.651$)",
+            "Pooled Primary\n" + rf"($p_{{\mathrm{{adj}}}} = {h3_p_adj:.3f}$)",
             "Exploratory DiD\n(95% Bootstrap CI)",
         ]
     )
@@ -558,7 +572,7 @@ def figure3_hypotheses(data: dict[str, Any]) -> None:
     ax3.text(
         pd3 + 0.008,
         p3_idx,
-        f"{pd3:+.3f} " + r"($p = 0.163$)",
+        f"{pd3:+.3f} " + rf"($p = {h3['p_value']:.3f}$)",
         va="center",
         ha="left",
         fontsize=7.4,
