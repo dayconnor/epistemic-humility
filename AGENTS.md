@@ -43,3 +43,10 @@ Before marking any phase or major feature complete, run and report:
    ```
 3. Frozen prompt SHA-256 check against `preregistration.md` (`SYSTEM_PROMPT_CLINICAL` and `SYSTEM_PROMPT_TIER1`).
 4. A brief spec-to-code checklist mapping each requirement in `clinical_variant_calibration_spec.md` for the phase to the implementing/testing files, explicitly calling out anything still unverified on live APIs or GPUs.
+
+## 6. Git Review Gate
+
+- **Never commit or push without explicit user approval:** Do not run `git commit` or `git push` (or amend/force-push) until the user has reviewed the changes and explicitly asked to commit or push them.
+
+## 7. Work Efficiently
+- Every turn re-sends the whole conversation, so batch: in each turn, issue in parallel every independent search, read and edit or write you need next. Run all independent search operations at once; read all needed files (data, documents, references, source) in the same turn; read whole files within the max limit of your tool to read files, otherwise substantial ranges per read, plus the top of the file (for headers) if you may edit it; create or edit all files in one turn. In the shell, chain dependent steps with && and independent checks with ; so execution, validation, and status or diff checks happen in a single command across all affected targets; when a command fails, fix all reported errors before re-running. Never one call per turn; never repeat a search or re-read content you already know that hasn't changed. Working efficiently never means skipping checks to save turns; don't re-run passing tests or diffs without new edits.
