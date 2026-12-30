@@ -3,7 +3,10 @@ name = "variant-calibration"
 version = "0.1.0"
 description = "Calibration and epistemic-humility benchmark for LLMs classifying human missense variants"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.14"
+authors = [{ name = "Connor Day" }]
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = [
     "duckdb",
     "httpx",
@@ -13,6 +16,11 @@ dependencies = [
     "scipy",
     "openai",
 ]
+
+[project.urls]
+Homepage = "https://www.connor.day/projects/clinical-variant-calibration"
+Repository = "https://github.com/dayconnor/epistemic-humility"
+Issues = "https://github.com/dayconnor/epistemic-humility/issues"
 
 [project.optional-dependencies]
 # Apple-silicon local inference (M4 Pro).
@@ -33,3 +41,11 @@ packages = ["src/etl", "src/harness", "src/eval", "src/env"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+extend-exclude = ["src/eval", "notebooks"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B"]
