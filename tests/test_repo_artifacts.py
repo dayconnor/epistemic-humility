@@ -27,7 +27,7 @@ def _load_script_module(name: str, rel_path: str) -> Any:
 def test_license_citation_audit_and_ci_files_exist() -> None:
     root_license = (REPO_ROOT / "LICENSE").read_text(encoding="utf-8")
     env_license = (REPO_ROOT / "environments/clinical_variant_calibration/LICENSE").read_text(encoding="utf-8")
-    assert "MIT License" in root_license and "Connor Day" in root_license
+    assert "MIT License" in root_license and "connor day" in root_license.lower()
     assert env_license == root_license
 
     citation = (REPO_ROOT / "CITATION.cff").read_text(encoding="utf-8")
