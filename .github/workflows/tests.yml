@@ -16,7 +16,7 @@ jobs:
           enable-cache: true
 
       - name: Sync dependencies
-        run: uv sync --locked
+        run: uv sync --locked --extra verifiers
 
       - name: Run pytest
         run: uv run pytest -v
